@@ -5,7 +5,7 @@
 
 The family's shape (charter): CPUs always get their own core; boards compose pinned cores;
 `x-python` is the specification. This core's first user is `n64-python` (Phase 0 beside
-it, `/data/emu/n64-python`); the RSP is a separate core proposed in `/data/emu/rsp-python`
+it, `../n64-python`); the RSP is a separate core proposed in `../rsp-python`
 (Phase 0 docs only). The N64 is an **era 3** machine (charter): transaction level appears,
 Python is too slow for long runs, cases are short and targeted. Read n64-python's
 `docs/domains-and-speed.md` before planning any rung that runs a game.
