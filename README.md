@@ -41,8 +41,8 @@ python -I scripts/fetch_references.py          # manuals, test ROMs, comparators
 python -I scripts/fetch_wiki.py                # pinned n64brew wiki revisions -> reference/wiki/
 MAME_ROMPATH=... python -I scripts/mame_trace.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64 --opcode
 MAME_ROMPATH=... python -I scripts/mame_dasm_probe.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64
-MAME_ROMPATH=... python3 validation/run_cputest.py --live --jobs 4   # rung 1: lockstep, recorded
-python3 validation/run_cputest.py                                  # replay the recordings
+MAME_ROMPATH=... python3 validation/run_cputest.py --live --jobs 4 -- --resync   # rung 1: lockstep, recorded
+python3 validation/run_cputest.py -- --resync                                  # replay the recordings (45 / 45)
 ```
 
 Nothing fetched is committed (`reference/` is ignored). The test ROMs fetched include

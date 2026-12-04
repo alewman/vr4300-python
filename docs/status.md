@@ -36,7 +36,7 @@ nice .venv/bin/python -m pytest -q                                           # 1
 nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 1744 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
 nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 24 / 24 caught (about 25 min)
-nice python3 validation/run_cputest.py                                       # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3)
+nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
 ruff check src tests scripts && ruff format --check src tests scripts
 ```
 
@@ -55,7 +55,7 @@ nice env PYPY_GC_NURSERY=1M ~/.local/bin/pypy3.11 scripts/compare_disasm.py \
 
 ## Rung 1: the lockstep, ROM by ROM
 
-`nice taskset -c 0-19,21-31 python3 validation/run_cputest.py` (replay; `--live` records
+`nice taskset -c 0-19,21-31 python3 validation/run_cputest.py -- --resync` (replay; `--live` records
 anew from MAME, about 3-4 minutes a ROM on a loaded machine). Lines compared run from the
 instruction after the entry point to the first arrival at the final `Loop:` (the loop's
 own VI polling is not compared by default: `--iterations N`). "Classified" counts
