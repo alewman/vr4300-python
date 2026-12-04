@@ -11,15 +11,20 @@ its write buffer and its five-stage pipeline. The first board to use it is
 [n64-python](../n64-python) (Phase 0 beside this one); the iQue Player and the 64DD are
 the same CPU.
 
-**Status (2026-12-04): rung 0 passes** ([docs/status.md](docs/status.md)). The decode
-table is generated from the manual's opcode figures (UM Figures 16-1 and 17-3: 672 cells,
-every one decoding to its own row); a disassembler prints MAME's text and agrees with MAME
-0.285 on all 35,623,888 lines of krom's CPUADD trace and on every cell of a `dasm` probe
-outside nine known classes where MAME's MIPS IV decoder and the VR4300 differ; the register
-file, cold reset and snapshots, and the SysAD request protocol exist; the handlers keep to a
-declared subset, linted from the first handler ([docs/handler-subset.md](docs/handler-subset.md)).
-**No instruction semantics yet** (rung 1 is next). "Agrees with MAME" is about decoding and
-text, not hardware. Local git only, no remote; the open decisions are recorded in
+**Status (2026-12-04): rung 0 passes; rung 1's core-side gate passes**
+([docs/status.md](docs/status.md)). The decode table is generated from the manual's
+opcode figures (UM Figures 16-1 and 17-3); a disassembler prints MAME's text. **Rung 1**
+adds the whole integer ISA (32- and 64-bit arithmetic, logic, shifts, multiply and divide,
+branches with delay slots and likely forms, traps, aligned and unaligned loads and stores,
+LL/SC), the CP0 moves as a register file and ERET, all in the declared handler subset
+([docs/handler-subset.md](docs/handler-subset.md)), with the N64's observed deviations
+(SRA/SRAV, MULT/DIV inputs) taken from n64brew. Its gate runs each of krom's 45
+CPUTest/CPU programs from the cartridge entry in register lockstep with MAME 0.285 to the
+program's final loop: every difference from MAME is classified, and in each class krom's
+PNGs and nemu64-test's expectations side with the core. "Agrees with MAME" is fidelity to a
+detector, not hardware accuracy. Not yet: exceptions (rung 2), the FPU (rung 3), caches
+(rung 4), timing (rung 5); the board-side judges of rung 1 (Dillon's ROMs, krom's photos)
+come with n64-python's M1 (era3-12). Local git only, no remote; the open decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
@@ -27,7 +32,7 @@ Start with [docs/start-here.md](docs/start-here.md), then
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"
-.venv/bin/python -m pytest -q                  # rung 0; PyPy 3.11 the same
+.venv/bin/python -m pytest -q                  # rungs 0-1; PyPy 3.11 the same
 python3 scripts/gen_decode.py --check          # the decode table matches the transcription
 ```
 
@@ -36,6 +41,8 @@ python -I scripts/fetch_references.py          # manuals, test ROMs, comparators
 python -I scripts/fetch_wiki.py                # pinned n64brew wiki revisions -> reference/wiki/
 MAME_ROMPATH=... python -I scripts/mame_trace.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64 --opcode
 MAME_ROMPATH=... python -I scripts/mame_dasm_probe.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64
+MAME_ROMPATH=... python3 validation/run_cputest.py --live --jobs 4   # rung 1: lockstep, recorded
+python3 validation/run_cputest.py                                  # replay the recordings
 ```
 
 Nothing fetched is committed (`reference/` is ignored). The test ROMs fetched include

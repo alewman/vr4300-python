@@ -152,9 +152,10 @@ def _replay(stem: str, python: str, env: dict) -> bool:
     """True when the lockstep over ``stem``'s recording fails under the mutant."""
     rom = next((ROOT / "reference" / "src" / "krom-n64" / "CPUTest").rglob(f"{stem}.N64"))
     record = ROOT / "tests" / "mame_traces" / "regs" / f"{stem}.zst"
-    command = [python, str(ROOT / "validation" / "compare_regs.py"), str(rom), "--trace"]
+    # --resync: classified differences from MAME pass; an unclassified one fails the run.
+    command = [python, str(ROOT / "validation" / "compare_regs.py"), str(rom), "--resync"]
     result = subprocess.run(
-        [*command, str(record)], env=env, capture_output=True, text=True, check=False
+        [*command, "--trace", str(record)], env=env, capture_output=True, text=True, check=False
     )
     return result.returncode != 0
 
@@ -171,6 +172,11 @@ def main() -> int:
         return 0
     missed = 0
     faults = FAULTS[RUNG1:] if args.lockstep else FAULTS
+    if args.lockstep:
+        clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
+        failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]
+        if failing:
+            raise SystemExit(f"the unchanged core already fails the lockstep on {failing}")
     for fault in faults:
         caught = run(fault, args.python, args.lockstep)
         missed += not caught

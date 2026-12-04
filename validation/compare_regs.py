@@ -135,7 +135,9 @@ def live(rom: Path, workdir: Path, frames: int, seconds: int):
             yield from parse_mame(handle)
     finally:
         if mame.poll() is None:
-            os.killpg(mame.pid, signal.SIGTERM)  # MAME blocks on the FIFO once we stop
+            # MAME blocks on the FIFO once we stop reading, and a MAME under its debugger
+            # was seen to outlive SIGTERM (2026-12-04): the whole group gets SIGKILL.
+            os.killpg(mame.pid, signal.SIGKILL)
         mame.wait()
         fifo.unlink()  # the FIFO this run made (it holds no data)
 
@@ -143,10 +145,13 @@ def live(rom: Path, workdir: Path, frames: int, seconds: int):
 # -- classification of a divergence --------------------------------------------------------
 
 
-def classify(op: int, before: list[int], mame: list[int], core: list[int]) -> str | None:
+def classify(
+    op: int, before: list[int], mame: list[int], core: list[int], linked: bool = False
+) -> str | None:
     """Name a divergence after the instruction ``op`` when it is a documented difference
     between MAME and the core; None otherwise. ``before`` is the state both started from,
-    ``mame`` and ``core`` the states after."""
+    ``mame`` and ``core`` the states after. ``linked``: an LL or LLD ran since the last
+    ERET (the only case in which the core's SC may succeed where MAME's fails)."""
     diff = {i for i in range(WIDTH) if mame[i] != core[i]}
     primary, funct = op >> 26, op & 63
     rs, rt, rd, sa = (op >> 21) & 31, (op >> 16) & 31, (op >> 11) & 31, (op >> 6) & 31
@@ -185,7 +190,8 @@ def classify(op: int, before: list[int], mame: list[int], core: list[int]) -> st
         vaddr = (before[rs] + ((op & 0xFFFF) ^ 0x8000) - 0x8000) & M32
         if mame[LLADDR] == vaddr and core[LLADDR] == (vaddr & 0x1FFFFFFF) >> 4:
             return SC_LLADDR
-    if primary in (0x38, 0x3C) and diff == {rt} and (mame[rt], core[rt]) == (0, 1):  # SC, SCD
+    sc = primary in (0x38, 0x3C)
+    if sc and linked and diff == {rt} and (mame[rt], core[rt]) == (0, 1):  # SC, SCD
         return SC_FAILS
     return None
 
@@ -292,6 +298,7 @@ class Lockstep:
         reasons: Counter = Counter()
         before: list[int] | None = None
         previous_op = 0
+        linked = False
         reached = False
         stopped = ""
         while line is not None:
@@ -301,7 +308,7 @@ class Lockstep:
             ours = core_values(core)
             if ours != mame:
                 diffs = [(NAMES[i], ours[i], mame[i]) for i in range(WIDTH) if ours[i] != mame[i]]
-                reason = classify(previous_op, before, mame, ours) if before else None
+                reason = classify(previous_op, before, mame, ours, linked) if before else None
                 divergences.append((compared, line[0], previous_op, diffs, reason))
                 reasons[reason or "UNCLASSIFIED"] += 1
                 if len(divergences) <= show:
@@ -337,6 +344,10 @@ class Lockstep:
             before = mame
             previous_op = self.op
             self.undo = None
+            if self.op >> 26 in (0x30, 0x34):  # LL, LLD
+                linked = True
+            elif self.op == 0x42000018:  # ERET
+                linked = False
             if self.op >> 26 in (0x38, 0x3C):  # SC, SCD: keep the bytes they may store
                 size = 4 if self.op >> 26 == 0x38 else 8
                 base = core.gpr[(self.op >> 21) & 31] + ((self.op & 0xFFFF) ^ 0x8000) - 0x8000

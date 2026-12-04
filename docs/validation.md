@@ -49,6 +49,33 @@ Rungs 1-6 need a minimal board (RDRAM, a PI that serves the ROM, the MI interrup
 frame-buffer reader or the test ROM's result in RAM): that is n64-python's M1, so the core
 and the board's M1 are built together, as sh2-python and sega32x-python were.
 
+Rung 1 was split (era3-05, 2026-12-04): the **core-side judges** here, the **board-side
+judges** (Dillon's 26 ROMs, krom's photos through a frame-buffer reader) in era3-12 with
+n64-python's M1. The core side needs no board: `validation/harness.py` is flat RDRAM
+with the program where IPL3 puts it, and every other access logged.
+
+## Rung 1 results (core side)
+
+The judge here is MAME (tier 5, a detector): `validation/compare_regs.py` compares the
+core's PC, GPRs, HI, LO and CP0 SR, LLAddr and EPC with MAME's before every instruction
+of each of krom's 45 CPUTest/CPU programs, from the instruction after the cartridge entry
+to the program's final loop. Counts per ROM are in [status.md](status.md). Where the core
+and MAME differ, each difference is classified with the evidence that decides it; in every
+class so far a tier-3 source sides with the core, and none of them is a hardware run we
+saw:
+
+| Class | MAME 0.285 (OBSERVED) | The core, and why |
+| --- | --- | --- |
+| divide by zero (DIV, DIVU, DDIV, DDIVU) | HI and LO unchanged | LO = -1 (or +1 for a negative signed dividend), HI = the dividend: nemu64-test div.rs's expectations and krom's CPUDIV/DIVU/DDIV/DDIVU PNGs (PASS on every case); HYPOTHESIS until nemu64-test runs here |
+| DIV/DDIV of the most negative value by -1 | the MAME process ends there | LO = that value, HI = 0 (krom's PNGs, nemu64-test); the rest of the program then runs on the core alone, uncompared, to its final loop |
+| LL/LLD: LLAddr | the virtual address | bits 31-4 of the physical address (krom's LL_LLD_SC_SCD PNG: 0x3C0; nemu64-test ll_sc.rs) |
+| SC/SCD after LL | fails (rt 0, no store) | succeeds (rt 1, stored), as the PNG shows; the harness undoes the core's store so memory keeps following MAME |
+
+What the lockstep cannot see: the N64 deviations (SRA/SRAV from 64 bits, MULT/DIV's
+35-bit second operand) are not exercised by krom's programs, which load sign-extended
+words; the unit tests carry them (n64brew, nemu64-test vectors). Timing is not compared
+(MAME charges one cycle per instruction), nor the caches (rung 4).
+
 ## What no judge decides
 
 - The multiplication bug's exact conditions (no test ROM we hold; U9).

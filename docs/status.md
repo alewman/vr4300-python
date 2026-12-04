@@ -4,7 +4,7 @@
 Every rung, its command, its count, and the date measured. The commit is the one that
 records this file's numbers (`git log -1 -- docs/status.md`); counts were measured on the
 tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine (load
-10-15 from other agents).
+10-15 from other agents at rung 0, 40-60 at rung 1).
 
 ## Rungs
 
@@ -16,7 +16,11 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 0 handler lint | docs/handler-subset.md | the 4 built handlers keep to the subset; the lint catches 23 seeded faults, two data accesses, 3 effects outside their class (42 tests) | 2026-12-04 |
 | 0 registers, bus | UM 6.4.4, chapter 12 (tier 2) | cold reset as UM 6.4.4; snapshots round-trip through JSON and continue identically; SysAD single 1-4 bytes, blocks 2/4/8 words; misaligned accesses raise AdEL/AdES | 2026-12-04 |
 | 0 gate | seeded one-line faults (`scripts/seeded_faults.py`) | **16 / 16** caught | 2026-12-04 |
-| 1-6 | not started (era3-05: rung 1) | | |
+| 1 integer ISA (core side) | MAME 0.285 register lockstep (tier 5) over krom's 45 CPUTest/CPU programs (all of the folder), from the cartridge entry to each program's final loop (`validation/run_cputest.py`) | **44 / 44 pass to their final loop**, CPUTIMINGNTSC compared over 33.7 M lines without a divergence but not yet to its end (60,920,133 + 33,665,000 lines compared; 0 unclassified divergences; 17 classified, in four classes where krom's PNGs side with the core: [validation.md](validation.md)); per ROM below | 2026-12-04 |
+| 1 unit tests | UM chapter 16 (tier 2); n64brew and nemu64-test vectors (tier 3) | `tests/test_integer.py`, `tests/test_bits.py`: sign extension, SRA/SRAV, MULT/MULTU/DIV inputs, divide by zero and overflow, delay slots, likely branches, links, unaligned loads and stores, LL/SC/ERET, CP0 moves | 2026-12-04 |
+| 1 gate | seeded one-line faults | **24 / 24** caught by the suite (16 of rung 0, 8 of rung 1); through the lockstep replays alone, 4 / 8 rung-1 faults (below) | 2026-12-04 |
+| 1 board side | Dillon's 26 ROMs, krom's photos (era3-12, n64-python M1) | not run | |
+| 2-6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
 hardware. The decode's authority is the manual (tier 2); where the manual leaves a cell's
@@ -28,10 +32,11 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 817 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 817 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 1744 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 1744 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
-nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 16 / 16 caught (about 8 min)
+nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 24 / 24 caught (about 25 min)
+nice python3 validation/run_cputest.py                                       # rung 1 replay (44 ROMs about 5 min with 3 jobs)
 ruff check src tests scripts && ruff format --check src tests scripts
 ```
 
@@ -48,22 +53,96 @@ nice env PYPY_GC_NURSERY=1M ~/.local/bin/pypy3.11 scripts/compare_disasm.py \
     tests/mame_traces/CPUADD-maincpu-op/T.trace --probe tests/mame_traces/dasm-probe          # 25 s
 ```
 
-## What rung 0 built, and what it did not
+## Rung 1: the lockstep, ROM by ROM
 
-Built: `_decode.py` (generated), `disasm.py`, `bus.py` (the SysAD request protocol and a
-RAM responder for tests), `state.py` (`ChipState`), `cpu.py` (`VR4300`: registers, cold
-reset, `step()` with dispatch, the figure-mark checks `gate()`, the delay slot and nullify
-plumbing, the bus methods for kseg0/kseg1), `_system.py` and `_fpu.py` (the reserved,
-phi and unimplemented cells, SYNC), `_bits.py` (pure helpers).
+`nice taskset -c 0-19,21-31 python3 validation/run_cputest.py` (replay; `--live` records
+anew from MAME, about 3-4 minutes a ROM on a loaded machine). Lines compared run from the
+instruction after the entry point to the first arrival at the final `Loop:` (the loop's
+own VI polling is not compared by default: `--iterations N`). "Classified" counts
+differences from MAME that the harness recognises and attributes (validation.md, "Rung 1
+results"); after each the core takes MAME's registers and goes on.
 
-Not built, and where `step()` stops with `NotImplementedError` naming the rung: every
-other handler (rung 1 integer, rung 2 CP0/TLB/CACHE/COP2, rung 3 FPU), exception entry
-(rung 2), mapped addresses (rung 2), soft reset and NMI (rung 2), the caches and write
-buffer (rung 4: until then kseg0 is reached uncached and instruction fetches are single
-word reads), stall timing (rung 5: each instruction costs one PCycle plus its bus time).
+| ROM | Lines compared | Classified | Notes |
+| --- | ---: | ---: | --- |
+| CPUADD | 1,275,128 | 0 | - |
+| CPUADDU | 1,274,342 | 0 | - |
+| CPUAND | 1,461,796 | 0 | - |
+| CPUDADD | 1,464,195 | 0 | - |
+| CPUDADDU | 1,463,439 | 0 | - |
+| CPUDDIV | 1,356,279 | 2 | 2 divide by zero; MAME's process ended at the overflowing divide; 70,059 instructions after it on the core alone |
+| CPUDDIVU | 1,397,120 | 2 | 2 divide by zero |
+| CPUDIV | 1,194,971 | 2 | 2 divide by zero; MAME's process ended at the overflowing divide; 58,464 instructions after it on the core alone |
+| CPUDIVU | 1,230,712 | 2 | 2 divide by zero |
+| CPUDMULT | 1,319,019 | 0 | - |
+| CPUDMULTU | 1,410,647 | 0 | - |
+| CPUDSUB | 1,254,146 | 0 | - |
+| CPUDSUBU | 1,254,595 | 0 | - |
+| CPULB | 1,168,257 | 0 | - |
+| CPULD | 1,925,806 | 0 | - |
+| CPULH | 1,193,851 | 0 | - |
+| LL_LLD_SC_SCD | 1,398,625 | 9 | 5 LL/LLD; 4 SC/SCD after LL |
+| CPULW | 1,508,256 | 0 | - |
+| CPUSB | 1,094,453 | 0 | - |
+| CPUSD | 1,924,638 | 0 | - |
+| CPUSH | 1,095,173 | 0 | - |
+| CPUSW | 1,393,789 | 0 | - |
+| CPUMULT | 1,188,550 | 0 | - |
+| CPUMULTU | 1,189,006 | 0 | - |
+| CPUNOR | 1,253,749 | 0 | - |
+| CPUOR | 1,460,879 | 0 | - |
+| CPUDSLL | 1,553,335 | 0 | - |
+| CPUDSLL32 | 1,560,638 | 0 | - |
+| CPUDSLLV | 1,556,023 | 0 | - |
+| CPUDSRA | 1,553,209 | 0 | - |
+| CPUDSRA32 | 1,560,257 | 0 | - |
+| CPUDSRAV | 1,555,727 | 0 | - |
+| CPUDSRL | 1,553,345 | 0 | - |
+| CPUDSRL32 | 1,560,649 | 0 | - |
+| CPUDSRLV | 1,555,999 | 0 | - |
+| CPUSLL | 1,333,445 | 0 | - |
+| CPUSLLV | 1,333,934 | 0 | - |
+| CPUSRA | 1,333,319 | 0 | - |
+| CPUSRAV | 1,333,808 | 0 | - |
+| CPUSRL | 1,333,455 | 0 | - |
+| CPUSRLV | 1,333,944 | 0 | - |
+| CPUSUB | 1,147,712 | 0 | - |
+| CPUSUBU | 1,148,160 | 0 | - |
+| CPUXOR | 1,461,753 | 0 | - |
+| CPUTIMINGNTSC | 33,665,000 (partial) | 0 | a timing program: it counts instructions between VI half-lines for 42 instructions, about 3.4 M lines each; the first run was cut by hand after 10 of them with 0 divergences, and the full run (about 140 M lines) is the open item below |
+
+Accesses outside RDRAM: PIF RAM (one write, N64_INIT) and the VI registers (writes; the
+reads of VI_V_CURRENT served from MAME's next line), nothing else.
+
+**Seeded faults through the lockstep** (`scripts/seeded_faults.py --lockstep CPUADD
+CPUDADDU LL_LLD_SC_SCD CPUMULT CPUDIV --python pypy3.11`): caught: the delay slot
+skipped, DADDU without its 64-bit carry, ERET keeping the LLbit, a branch target off by
+4. Missed, each for a reason: a likely branch's slot (krom's programs use no likely
+branch), SRA as the manual says and MULT's rt from bit 31 (krom's programs load
+sign-extended words, where the two readings agree), LL not setting the LLbit (MAME's
+SC fails anyway, so the mutant agrees with MAME). The unit tests catch all four.
+
+## What rung 1 built, and what it did not
+
+Built: the integer handlers in `_arith.py`, `_logic.py`, `_shift.py`, `_muldiv.py`,
+`_branch.py`, `_trap.py`, `_loadstore.py` (every form of UM Figure 16-1's integer cells,
+each with its page), the CP0 moves (MFC0, DMFC0, MTC0, DMTC0) on a plain register file
+and ERET (`_system.py`), the division helpers of `_bits.py`, the partial store
+`_write_part`, and `validation/` (the harness, the lockstep, the batch runner).
+
+Not built: exception entry (traps, overflow, address errors, SYSCALL and BREAK raise their
+ExcCode and `step()` stops with `NotImplementedError`: rung 2; when it is built, a load
+that raises Address Error must leave rt unchanged, which the handlers do not yet ensure),
+CFC0/CTC0, the TLB operations and CACHE (rung 2/4), CP0's side effects and writable bits
+(rung 2), the FPU (rung 3).
+
+Provisional (each marked in its module): the N64 deviations (n64brew, OBSERVED; decision
+4), divide by zero (nemu64-test and krom's PNGs; HYPOTHESIS until nemu64-test runs, U1/U3),
+LWR sign-extending where the manual says "not affected (in 32-bit mode)", a partial
+doubleword store as two single writes, MTC0 keeping the value sign-extended, a successful
+SC leaving the LLbit set.
 
 ## Next
 
-era3-05 (rung 1): the integer handlers in `_arith.py` ... `_loadstore.py`, keeping to
-docs/handler-subset.md (the lint picks every new handler up), and MAME register lockstep on
-krom's CPUTest from the cartridge entry (`scripts/mame_trace.py` without `--no-regs`).
+era3-12 (n64-python M1) runs rung 1's board-side judges (Dillon's 26 ROMs, krom's photos)
+and builds nemu64-test, whose `arithmetic` group settles U1/U3 and the deviations. Then
+rung 2: exception entry first (the traps and overflow handlers already raise their codes).
