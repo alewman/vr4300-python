@@ -113,6 +113,10 @@ results"); after each the core takes MAME's registers and goes on.
 Accesses outside RDRAM: PIF RAM (one write, N64_INIT) and the VI registers (writes; the
 reads of VI_V_CURRENT served from MAME's next line), nothing else.
 
+One whole iteration of a final loop: CPUADD with `--iterations 1` compares **5,940,134**
+lines, 0 divergences, to the second arrival at `Loop:` (1,554,997 VI_V_CURRENT reads
+served from MAME; recording `CPUADD-loop1.zst`).
+
 **Seeded faults through the lockstep** (`scripts/seeded_faults.py --lockstep CPUADD
 CPUDADDU LL_LLD_SC_SCD CPUMULT CPUDIV --python pypy3.11`): caught: the delay slot
 skipped, DADDU without its 64-bit carry, ERET keeping the LLbit, a branch target off by
