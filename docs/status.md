@@ -16,7 +16,7 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 0 handler lint | docs/handler-subset.md | the 4 built handlers keep to the subset; the lint catches 23 seeded faults, two data accesses, 3 effects outside their class (42 tests) | 2026-12-04 |
 | 0 registers, bus | UM 6.4.4, chapter 12 (tier 2) | cold reset as UM 6.4.4; snapshots round-trip through JSON and continue identically; SysAD single 1-4 bytes, blocks 2/4/8 words; misaligned accesses raise AdEL/AdES | 2026-12-04 |
 | 0 gate | seeded one-line faults (`scripts/seeded_faults.py`) | **16 / 16** caught | 2026-12-04 |
-| 1 integer ISA (core side) | MAME 0.285 register lockstep (tier 5) over krom's 45 CPUTest/CPU programs (all of the folder), from the cartridge entry to each program's final loop (`validation/run_cputest.py`) | **44 / 44 pass to their final loop**, CPUTIMINGNTSC compared over 33.7 M lines without a divergence but not yet to its end (60,920,133 + 33,665,000 lines compared; 0 unclassified divergences; 17 classified, in four classes where krom's PNGs side with the core: [validation.md](validation.md)); per ROM below | 2026-12-04 |
+| 1 integer ISA (core side) | MAME 0.285 register lockstep (tier 5) over krom's 45 CPUTest/CPU programs (all of the folder), from the cartridge entry to each program's final loop (`validation/run_cputest.py`) | **45 / 45 pass to their final loop** (178,938,368 lines compared; 0 unclassified divergences; 17 classified, in four classes where krom's PNGs side with the core: [validation.md](validation.md)); per ROM below | 2026-12-04 |
 | 1 unit tests | UM chapter 16 (tier 2); n64brew and nemu64-test vectors (tier 3) | `tests/test_integer.py`, `tests/test_bits.py`: sign extension, SRA/SRAV, MULT/MULTU/DIV inputs, divide by zero and overflow, delay slots, likely branches, links, unaligned loads and stores, LL/SC/ERET, CP0 moves | 2026-12-04 |
 | 1 gate | seeded one-line faults | **24 / 24** caught by the suite (16 of rung 0, 8 of rung 1); through the lockstep replays alone, 4 / 8 rung-1 faults (below) | 2026-12-04 |
 | 1 board side | Dillon's 26 ROMs, krom's photos (era3-12, n64-python M1) | not run | |
@@ -36,7 +36,7 @@ nice .venv/bin/python -m pytest -q                                           # 1
 nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 1744 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
 nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 24 / 24 caught (about 25 min)
-nice python3 validation/run_cputest.py                                       # rung 1 replay (44 ROMs about 5 min with 3 jobs)
+nice python3 validation/run_cputest.py                                       # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3)
 ruff check src tests scripts && ruff format --check src tests scripts
 ```
 
@@ -108,7 +108,7 @@ results"); after each the core takes MAME's registers and goes on.
 | CPUSUB | 1,147,712 | 0 | - |
 | CPUSUBU | 1,148,160 | 0 | - |
 | CPUXOR | 1,461,753 | 0 | - |
-| CPUTIMINGNTSC | 33,665,000 (partial) | 0 | a timing program: it counts instructions between VI half-lines for 42 instructions, about 3.4 M lines each; the first run was cut by hand after 10 of them with 0 divergences, and the full run (about 140 M lines) is the open item below |
+| CPUTIMINGNTSC | 118,018,235 | 0 | a timing program: it counts instructions between VI half-lines for 42 instructions; 23,503,148 VI_V_CURRENT reads served from MAME, so its counts are MAME's timing (one cycle an instruction), not the hardware's: agreement here says the core computes the same registers from the same inputs (about 85 minutes live) |
 
 Accesses outside RDRAM: PIF RAM (one write, N64_INIT) and the VI registers (writes; the
 reads of VI_V_CURRENT served from MAME's next line), nothing else.
