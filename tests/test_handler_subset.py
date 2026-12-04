@@ -46,13 +46,19 @@ PURE_MODULE = "_bits.py"
 READABLE = frozenset({"gpr", "hi", "lo", "pc", "ll_bit", "fpr", "fcr31"})
 #: ... and write. ``gpr`` and ``fpr`` only by subscript; ``delay_target`` and ``nullify``
 #: write only.
-WRITABLE = frozenset({"gpr", "hi", "lo", "ll_bit", "fpr", "fcr31", "delay_target", "nullify"})
+WRITABLE = frozenset(
+    {"gpr", "hi", "lo", "ll_bit", "fpr", "fcr31", "delay_target", "nullify", "return_target"}
+)
 INDEXED = frozenset({"gpr", "fpr"})
-#: The bus methods (``cpu.py``), with the data accesses each makes.
+#: The bus methods (``cpu.py``), with the data accesses each makes. ``_write_part`` is the
+#: partial store of SWL/SWR/SDL/SDR (rung 1).
 BUS = {"_read8": 1, "_read16": 1, "_read32": 1, "_read64": 1,
-       "_write8": 1, "_write16": 1, "_write32": 1, "_write64": 1}  # fmt: skip
-#: The exception primitive: records the ExcCode; step() takes it after the handler.
-CONTROL = {"_exception": 0}
+       "_write8": 1, "_write16": 1, "_write32": 1, "_write64": 1,
+       "_write_part": 1}  # fmt: skip
+#: The control primitives, none a data access: the exception primitive (records the
+#: ExcCode; step() takes it after the handler), and from rung 1 CP0 as a register file
+#: (``_cp0_read``, ``_cp0_write``) and LL's LLAddr (``_set_lladdr``).
+CONTROL = {"_exception": 0, "_cp0_read": 0, "_cp0_write": 0, "_set_lladdr": 0}
 #: Methods the handlers share, linted with the same rules as the handlers (none yet).
 HELPERS: frozenset[str] = frozenset()
 BUILTINS = frozenset({"int", "bool"})
@@ -68,11 +74,19 @@ def _owners() -> dict[str, set[str]]:
         "delay_target": branches,
         "nullify": branches,
         "ll_bit": {"_op_ll", "_op_lld", "_op_sc", "_op_scd", "_op_eret"},
+        "return_target": {"_op_eret"},
     }
 
 
 #: Who may write the control state (the rest of the subset may not).
 EFFECT_OWNERS = _owners()
+#: Who may call the CP0 primitives: the system family (CP0 moves, ERET) and LL/LLD.
+_SYSTEM = {f.handler for f in all_forms() if f.family == "system"}
+CALL_OWNERS = {
+    "_cp0_read": _SYSTEM,
+    "_cp0_write": _SYSTEM,
+    "_set_lladdr": {"_op_ll", "_op_lld"},
+}
 
 ALLOWED_NODES = (
     ast.FunctionDef, ast.arguments, ast.arg, ast.Expr, ast.Assign, ast.AugAssign, ast.If,
@@ -360,7 +374,9 @@ def _closure(name: str) -> tuple[list[str], Footprint]:
             helper_module, helper = _find(callee)
             more, sub = check_function(helper, helper_module, method=True, handler=False)
         else:
-            helper = module.functions[callee]
+            # A pure helper of _bits.py may call another one the handler's module did not
+            # import (udivmod64 -> _udiv_byte): look it up in _bits.py.
+            helper = module.functions.get(callee) or PURE.functions[callee]
             more, sub = check_function(
                 helper, PURE if callee in PURE.functions else module, method=False, handler=False
             )
@@ -394,6 +410,10 @@ def effect_violations(name: str, fp: Footprint) -> list[str]:
         f"{name} writes {effect}"
         for effect, owners in EFFECT_OWNERS.items()
         if effect in fp.writes and name not in owners
+    ] + [
+        f"{name} calls {call}"
+        for call, owners in CALL_OWNERS.items()
+        if call in fp.calls and name not in owners
     ]
 
 
@@ -493,13 +513,17 @@ def test_the_lint_catches_two_data_accesses():
         "        self.delay_target = 0\n",  # a branch's effect outside the branches
         "        self.nullify = 1\n",  # a likely branch's
         "        self.ll_bit = 0\n",  # LL/SC/ERET's
+        "        self.return_target = 0\n",  # ERET's
+        "        self._cp0_write(12, 0)\n",  # CP0 written outside the system family
+        "        self._set_lladdr(0)\n",  # LLAddr outside LL/LLD
     ],
 )
 def test_the_lint_catches_an_effect_outside_its_class(body):
-    tree = ast.parse(_PRELUDE + "class X:\n    def _op_sync(self, op):\n" + body)
+    # ADD: neither a branch, nor LL/SC/ERET, nor of the system family.
+    tree = ast.parse(_PRELUDE + "class X:\n    def _op_add(self, op):\n" + body)
     module = Module(Path("seeded.py"), tree, {})
-    errors, fp = check_function(module.methods["_op_sync"], module, method=True, handler=True)
-    assert not errors and effect_violations("_op_sync", fp)
+    errors, fp = check_function(module.methods["_op_add"], module, method=True, handler=True)
+    assert not errors and effect_violations("_op_add", fp)
 
 
 def _footprints() -> list[str]:

@@ -13,10 +13,12 @@ The run boots MAME's ``n64`` driver, which needs the MAME romset ``n64.zip``
 (Nintendo's PIF boot ROM ``pifntsc.bin`` and two 128-byte RDP tables) in the
 folder named by ``MAME_ROMPATH``. That romset is read in place; nothing from it
 is copied. Output goes to a fresh directory under ``tests/mame_traces/``
-(ignored): ``error.log`` holds one line per instruction,
-``T pc r1 .. r31 hi lo totalcycles``, collapsed by ``noloop``, and ``T.trace`` holds
-MAME's disassembly of each instruction. ``--opcode`` prefixes each ``T.trace`` line with
-``OP=<the instruction word>`` (rung 0: ``scripts/compare_disasm.py`` disassembles the
+(ignored): ``error.log`` holds one line per instruction (``noloop``: loops not
+collapsed), ``T pc r1 .. r31 hi lo totalcycles`` (``--cp0`` adds SR, LLAddr and EPC
+before totalcycles), and ``T.trace`` holds MAME's disassembly of each instruction
+(``--regs-to-trace``: the register lines go into ``T.trace`` instead,
+each before its disassembly line, and error.log holds none). ``--opcode`` prefixes each
+``T.trace`` line with ``OP=<the instruction word>`` (rung 0: ``scripts/compare_disasm.py`` disassembles the
 same word and compares the text).
 
 The trace stops after ``--frames`` emulated frames (default 1: about 1.56 M
@@ -44,19 +46,38 @@ REGISTERS = (
 )
 
 
+#: --cp0: the CP0 registers rung 1's lockstep also compares (MAME's symbol names: SR is
+#: Status; ErrorEPC has no symbol in MAME 0.285).
+CP0_FIELDS = "SR,LLAddr,EPC"
+
+
 def lua_script(
-    cpu: str, frames: int, entry: int | None, opcode: bool = False, regs: bool = True
+    cpu: str,
+    frames: int,
+    entry: int | None,
+    opcode: bool = False,
+    regs: bool = True,
+    cp0: bool = False,
+    to_trace: bool = False,
 ) -> str:
     # The RSP's symbols are R1-R31 (and V0-V31, 128 bits wide, not printable here).
     rsp = ",".join(f"R{n}" for n in range(1, 32))
     fields = f"pc,{REGISTERS},hi,lo" if cpu == "maincpu" else f"pc,{rsp}"
+    if cp0 and cpu == "maincpu":
+        fields += f",{CP0_FIELDS}"
     count = fields.count(",") + 1
     fmt = " ".join(["T"] + ["%X"] * count + ["%d"])
     # --opcode: a dword read of the program space at the PC, masked to MAME's 32-bit
     # logical addresses (trap 2), written before MAME's own text on each trace line.
     # The trace command takes one action: both commands go inside its braces.
     prefix = 'tracelog "OP=%08X ",d@(pc&ffffffff);' if opcode else ""
-    log = f'logerror "{fmt}\\\\n",{fields},totalcycles' if regs else ""
+    # --regs-to-trace: tracelog writes into the trace file, which can be a FIFO; MAME's
+    # error.log cannot (OBSERVED 2026-12-04: nothing ever arrived through a FIFO there).
+    command = "tracelog" if to_trace else "logerror"
+    log = f'{command} "{fmt}\\\\n",{fields},totalcycles' if regs else ""
+    # ``noloop`` keeps MAME from collapsing loops (OBSERVED 2026-12-04: without it, a
+    # loop's repeats are neither written nor given their action, so register lines go
+    # missing).
     trace = f"trace T.trace,{CPUS[cpu]},noloop,{{{prefix}{log}}}"
     if entry is None:
         start = [f"dbg:command('{trace}')"]
@@ -104,6 +125,21 @@ def main() -> int:
         help="leave the register line out of error.log (a longer disassembly trace)",
     )
     parser.add_argument(
+        "--cp0", action="store_true", help=f"add {CP0_FIELDS} to each register line (rung 1)"
+    )
+    parser.add_argument(
+        "--regs-to-trace",
+        action="store_true",
+        help="write the register lines into T.trace (which may be a FIFO), not error.log",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help="the output directory (may exist; validation/compare_regs.py --live puts a FIFO "
+        "named T.trace there)",
+    )
+    parser.add_argument("--seconds", type=int, default=5, help="MAME's -seconds_to_run")
+    parser.add_argument(
         "--from-reset",
         action="store_true",
         help="trace from reset (includes Nintendo's PIF boot code: never commit or read it)",
@@ -113,20 +149,29 @@ def main() -> int:
     if not rompath:
         print("set MAME_ROMPATH to the folder holding n64.zip")
         return 2
-    out = (
+    out = args.out or (
         ROOT
         / "tests"
         / "mame_traces"
         / f"{args.cart.stem}-{args.cpu}{'-op' if args.opcode else ''}"
     )
-    out.mkdir(parents=True, exist_ok=False)
+    out.mkdir(parents=True, exist_ok=args.out is not None)
     entry = None
     if args.cpu == "maincpu" and not args.from_reset:
         with args.cart.open("rb") as handle:
             header = handle.read(0x40)
         entry = int.from_bytes(header[8:12], "big")  # MAME's program space is 32-bit
     (out / "trace.lua").write_text(
-        lua_script(args.cpu, args.frames, entry, args.opcode, not args.no_regs), encoding="utf-8"
+        lua_script(
+            args.cpu,
+            args.frames,
+            entry,
+            args.opcode,
+            not args.no_regs,
+            args.cp0,
+            args.regs_to_trace,
+        ),
+        encoding="utf-8",
     )
     command = [
         "nice",
@@ -150,7 +195,7 @@ def main() -> int:
         "-autoboot_script",
         "trace.lua",
         "-seconds_to_run",
-        "5",
+        str(args.seconds),
     ]
     cap = args.max_mb << 20
 
@@ -161,7 +206,7 @@ def main() -> int:
     log = out / "error.log"
     lines = (
         sum(1 for line in log.open(encoding="latin-1") if line.startswith("T "))
-        if log.exists()
+        if log.is_file()
         else 0
     )
     print(f"exit {result.returncode}; {lines} trace lines in {log}")

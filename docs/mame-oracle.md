@@ -46,7 +46,22 @@ instruction** (1,000,000 lines = 1,000,000 cycles), and the entry is reached at 
    RSPCPUADD (with and without `-nodrc`); the PC sat at 0x18. Not resolved: either the test
    starts the RSP in a way MAME's trace does not follow, or MAME's RSP tracing needs another
    option. The RSP's referee is therefore not MAME until this is understood (rsp-python Phase 0).
-5. Test ROMs built with the old toolchains carry Nintendo's 6102 IPL3 (218 of the fetched ROMs:
+5. **`noloop` means "do not collapse loops"** (OBSERVED 2026-12-04, era3-05): a trace
+   command without it writes a loop's first pass only and runs no action for the repeats,
+   so register lines go missing (14,303 lines instead of 1.27 M to CPUADD's final loop).
+   `scripts/mame_trace.py` always passes it.
+   **MAME's `error.log` cannot be a FIFO** (OBSERVED: MAME ran 10 minutes and nothing
+   arrived), so the rung-1 lockstep has the register lines written with `tracelog` into
+   the trace file (`--regs-to-trace`), which can: each line comes before its
+   instruction's disassembly line.
+6. **The first register line is the state after the entry point's instruction**: the
+   breakpoint at the entry turns the trace on, and the trace starts with the next
+   instruction (CPUADD: the first line is at 0x80001004, `lui a0` at 0x80001000 already
+   done). The lockstep takes its handover there; the entry instruction is not compared.
+7. **Speed with every register**: about 10,000 lines a second on a loaded machine (load
+   50-60, 2026-12-04; 37 fields a line, about 600 bytes). The rung-1 lockstep reads it
+   through a FIFO and records only the changed fields (zstd), never the text.
+8. Test ROMs built with the old toolchains carry Nintendo's 6102 IPL3 (218 of the fetched ROMs:
    IPL3 CRC-32 `90bb6cb5`); libdragon builds carry its open IPL3. Both are only run.
 
 ## What it decides

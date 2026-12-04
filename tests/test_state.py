@@ -16,8 +16,9 @@ from vr4300_python.state import STATE_FIELDS
 SYNC, NOP = 0x0000000F, 0x00000000
 
 #: Attributes of the chip that are not state: its wiring and configuration, the step's
-#: per-instruction scratch (``nullify`` is cleared before every handler) and the dispatch.
-NOT_STATE = {"bus", "ratio", "prid", "nullify", "_handlers"}
+#: per-instruction scratch (``nullify`` and ``return_target`` are cleared before every
+#: handler) and the dispatch.
+NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "_handlers"}
 
 
 def test_every_attribute_is_in_the_snapshot_or_declared_not_state():
@@ -79,7 +80,7 @@ def test_a_branch_target_is_taken_after_the_delay_slot():
 
 
 def test_unbuilt_handlers_and_exception_entry_say_their_rung():
-    core, _ = make([0x00851020])  # ADD: rung 1
+    core, _ = make([0x42000001])  # TLBR: rung 2
     with pytest.raises(NotImplementedError, match="later rung"):
         core.step()
     core, _ = make([0x0000000E])  # SPECIAL 0Eh: reserved -> RI -> exception entry, rung 2

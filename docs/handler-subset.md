@@ -13,6 +13,10 @@ project.
 Written 2026-12-04 at rung 0, when the handlers are the figure's reserved cells and SYNC.
 Each later rung that adds handlers keeps to this file, and a rung that needs a new bus
 method, primitive or helper adds it here and to the lint's lists **in the same commit**.
+Rung 1 (era3-05, 2026-12-04) added the integer handlers (`_arith.py` ... `_loadstore.py`),
+the CP0 moves and ERET, and with them: the bus method `_write_part`, the primitives
+`_cp0_read`, `_cp0_write` and `_set_lladdr`, the write-only effect `return_target`, and
+the division helpers of `_bits.py`.
 
 ## What a handler is
 
@@ -45,14 +49,18 @@ method, primitive or helper adds it here and to the lint's lists **in the same c
 | `fcr31` | yes | yes | the FPU family |
 | `delay_target` | no | yes | the branches and jumps only (the target after the delay slot) |
 | `nullify` | no | yes | the likely branches only (not taken: skip the delay slot) |
+| `return_target` | no | yes | ERET only (the PC continues there at once, no delay slot) |
 
 `gpr` and `fpr` may be bound to a local (`gpr = self.gpr`) and indexed through it. Writes to
 `gpr[0]` are allowed and discarded: `step()` sets `gpr[0] = 0` after every handler (UM
 3.1: r0 is hardwired to zero). Nothing else of the chip is visible: not CP0 (`cp0`), not the
 bus (`bus`), not time (`time`), not the stepper's scratch (`exc_code`, `_handlers`). CP0
-reads and writes will go through named primitives added at rung 2 (`_cp0_read`,
-`_cp0_write`, the TLB operations), because CP0 registers have side effects (Count,
-Compare, Random, Cause.IP).
+is reached through named primitives, because CP0 registers have side effects (Count,
+Compare, Random, Cause.IP): `_cp0_read(n)` and `_cp0_write(n, value)` (rung 1: a plain
+register file; rung 2 puts the side effects and writable-bit masks inside them, and adds
+the TLB operations), callable only from the system family; and `_set_lladdr(vaddr)`,
+which loads LLAddr from the physical address (the translation stays inside the chip),
+callable only from LL and LLD.
 
 **Values.** GPRs, HI, LO and FPRs hold integers in 0..2^64-1; a 32-bit result is
 sign-extended to 64 bits before it is stored (UM 3.1), with the pure helpers of `_bits.py`
@@ -69,6 +77,7 @@ generator must keep (a 64-bit signed sum is about 66 bits wide before the overfl
 | --- | --- | --- |
 | `_read8`, `_read16`, `_read32`, `_read64` | a load, zero-extended, at a virtual address | 1 |
 | `_write8`, `_write16`, `_write32`, `_write64` | a store; the value masked to its width here | 1 |
+| `_write_part(vaddr, size, value)` | SWL/SWR/SDL/SDR: the low `size` bytes at `vaddr`, a run inside one aligned doubleword; no alignment check | 1 |
 
 Each translates the virtual address (kseg0/kseg1 at rung 0; the TLB at rung 2), goes
 through the D-cache and write buffer (rung 4) and issues SysAD requests
@@ -80,7 +89,7 @@ makes **at most one data access** (its DC stage, UM 4.1, Table 4-1): LDL/LDR/SDL
 LWL/LWR/SWL/SWR are one access each, of the aligned word or doubleword. The lint checks
 that no path through a handler makes two.
 
-`_exception(code)` is the one control primitive: it records the ExcCode (UM Table 6-2) of
+`_exception(code)` is the exception primitive: it records the ExcCode (UM Table 6-2) of
 the first exception an instruction raises; `step()` takes it after the handler returns
 (exception entry is rung 2's; at rung 0 `step()` raises `NotImplementedError` there).
 
@@ -99,9 +108,12 @@ Not allowed: loops, comprehensions, lambdas, nested functions, `try`, `with`, `r
 `global`, `nonlocal`, imports, `/`, `//`, `%`, `**`, floats, strings other than the
 docstring, lists, dicts, sets, `None`, `is`, attribute chains (`self.bus.read`), `getattr`
 and every other builtin. So there is **no dynamic dispatch**, **no I/O** and **no hidden
-state**. Division (DIV, DDIV) and the FPU's arithmetic will need helpers that keep to the
-subset (shift-and-subtract division, integer rounding): rungs 1 and 3 add them to
-`_bits.py` with their own tests, or propose a change to this rule in their report.
+state**. Division (DIV, DDIV) uses `udivmod64` and `sdivmod64` of `_bits.py` (rung 1):
+restoring division written out as eight calls of eight one-bit steps (no loop), checked
+against Python's `divmod` in `tests/test_bits.py`; a generator may map them to its
+target's own divide. A pure helper may call another one its caller's module did not
+import (the lint looks it up in `_bits.py`). The FPU's arithmetic (rung 3) will need its
+own helpers (integer rounding) under the same rule.
 
 ## Timing
 
@@ -122,19 +134,21 @@ slot and a likely branch's nullified slot.
 
 ## Checks
 
-`tests/test_handler_subset.py`, 42 tests at rung 0:
+`tests/test_handler_subset.py`, 384 tests at rung 1 (42 at rung 0):
 
-- each built handler, with every helper it reaches, keeps to the subset (4);
+- each of the 117 built handlers, with every helper it reaches, keeps to the subset (117);
 - each one's control effects belong to its class (`delay_target` and `nullify`: the
-  branches and the BCzF/BCzT families; `ll_bit`: LL, LLD, SC, SCD, ERET) (4);
-- each one makes at most one data access (4);
+  branches and the BCzF/BCzT families; `ll_bit`: LL, LLD, SC, SCD, ERET; `return_target`:
+  ERET), and each CP0 primitive is called only by its owners (`_cp0_read`/`_cp0_write`:
+  the system family; `_set_lladdr`: LL, LLD) (117);
+- each one makes at most one data access (117);
 - every `_op_*` method is a decode row's handler; the pure helpers keep to the subset (2);
 - the lint passes a clean handler and catches each of 23 seeded faults (a loop, I/O, a
   `getattr` dispatch, a table dispatch, division, a write to the clock, CP0 reached
   directly, a call below the bus methods, the translation, exception entry, a rebinding of
   `gpr`, a read of write-only state, a write to the PC, an unknown name, a builtin off the
   list, a float, a list, a lambda, a return value, `global`, `try`, `None`/`is`, modulo),
-  two data accesses, and three control effects outside their class (28).
+  two data accesses, and six effects outside their class (31).
 
 `python tests/test_handler_subset.py` prints each handler's footprint (state read, state
 written, calls, data accesses).

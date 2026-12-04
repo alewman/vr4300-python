@@ -3,9 +3,11 @@
 
 Rung 0 (docs/status.md): the register file and its snapshot, reset as UM 6.4.4 says, the
 decode and dispatch, the checks the figure's marks ask for, and the bus methods over the
-SysAD protocol (``bus.py``) for the unmapped segments. Not yet: the handlers of the integer
-ISA (rung 1), exception entry and the TLB (rung 2), the FPU (rung 3), the caches and write
-buffer (rung 4), stall timing (rung 5). Where the step meets one of those it raises
+SysAD protocol (``bus.py``) for the unmapped segments. Rung 1: the integer handlers
+(``_arith.py`` ... ``_loadstore.py``), CP0 as a register file (``_cp0_read``,
+``_cp0_write``), the LLAddr primitive, partial stores and ERET's return. Not yet:
+exception entry and the TLB (rung 2), the FPU (rung 3), the caches and write buffer (rung
+4), stall timing (rung 5). Where the step meets one of those it raises
 ``NotImplementedError`` naming the rung, rather than guess.
 
 Time is counted in half-PClocks (decision 1). Every instruction costs one PCycle (two
@@ -16,9 +18,16 @@ stalls yet (rung 5).
 from __future__ import annotations
 
 from ._bits import M32, M64, sext32
+from ._arith import Arith
+from ._branch import Branch
 from ._decode import Form, all_forms, decode
 from ._fpu import Fpu
+from ._loadstore import LoadStore
+from ._logic import Logic
+from ._muldiv import MulDiv
+from ._shift import Shift
 from ._system import System
+from ._trap import Trap
 from .bus import FETCH, LOAD, STORE, SysAD, sclocks_to_half_pclocks
 from .state import ChipState
 
@@ -26,7 +35,7 @@ from .state import ChipState
 EXC_ADEL, EXC_ADES, EXC_RI, EXC_CPU, EXC_FPE = 4, 5, 10, 11, 15
 
 #: CP0 register numbers (UM Table 1-2, p.46).
-CP0_RANDOM, CP0_STATUS, CP0_PRID, CP0_CONFIG = 1, 12, 15, 16
+CP0_RANDOM, CP0_STATUS, CP0_PRID, CP0_CONFIG, CP0_LLADDR = 1, 12, 15, 16, 17
 
 # Status register fields (UM 6.3.5, Figures 6-5 and 6-6, p.165-166; DOC).
 STATUS_IE, STATUS_EXL, STATUS_ERL = 1 << 0, 1 << 1, 1 << 2
@@ -89,7 +98,7 @@ def _coprocessor(form: Form) -> int:
     return -1
 
 
-class VR4300(System, Fpu):
+class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
     """The NEC VR4300 as the N64 uses it: big-endian, a SysAD bus, half-PClock time.
 
     ``bus`` answers the core's SysAD requests (``bus.SysAD``); ``ratio`` is the
@@ -105,6 +114,7 @@ class VR4300(System, Fpu):
         self.pc = 0
         self.delay_target = -1
         self.nullify = 0
+        self.return_target = -1
         self.ll_bit = 0
         self.cp0 = [0] * 32
         self.fpr = [0] * 32
@@ -173,6 +183,7 @@ class VR4300(System, Fpu):
         target = self.delay_target
         self.delay_target = -1
         self.nullify = 0
+        self.return_target = -1
         code, _z = gate(form, self.cp0[CP0_STATUS])
         if code >= 0:
             self._exception(code)
@@ -187,7 +198,9 @@ class VR4300(System, Fpu):
         self.gpr[0] = 0  # r0 is hardwired to zero (UM 3.1): writes to it are discarded
         if self.exc_code >= 0:
             self._take_exception()
-        if self.nullify:
+        if self.return_target >= 0:
+            self.pc = self.return_target  # ERET: at once, no delay slot (UM p.434)
+        elif self.nullify:
             self.pc = (pc + 8) & M64  # a likely branch not taken skips its delay slot
         elif target >= 0:
             self.pc = target
@@ -203,6 +216,23 @@ class VR4300(System, Fpu):
 
     def _take_exception(self) -> None:
         raise NotImplementedError(f"exception entry (ExcCode {self.exc_code}): rung 2")
+
+    # -- CP0 as the handlers reach it (docs/handler-subset.md) --------------------------
+
+    def _cp0_read(self, number: int) -> int:
+        """CP0 register ``number`` as stored. Rung 1: a register file; rung 2 adds what
+        a read does (Count, Random, the reserved-register latch, U16)."""
+        return self.cp0[number]
+
+    def _cp0_write(self, number: int, value: int) -> None:
+        """Write CP0 register ``number``. Rung 1: a register file with no writable-bit
+        masks or side effects (Compare clearing IP7, Status.KSU...): rung 2's."""
+        self.cp0[number] = value & M64
+
+    def _set_lladdr(self, vaddr: int) -> None:
+        """LL/LLD: LLAddr takes bits 31-4 of the physical address (LL p.452; the
+        ``>> 4`` is tier 3: nemu64-test ll_sc.rs, krom's LL_LLD_SC_SCD). No data access."""
+        self.cp0[CP0_LLADDR] = self._translate(vaddr & M64) >> 4
 
     # -- addresses and the bus ---------------------------------------------------------
 
@@ -279,6 +309,26 @@ class VR4300(System, Fpu):
 
     def _write64(self, vaddr: int, value: int) -> None:
         self._write(vaddr, 8, value)
+
+    def _write_part(self, vaddr: int, size: int, value: int) -> None:
+        """SWL/SWR/SDL/SDR: store the low ``size`` bytes of ``value`` at ``vaddr``, a run
+        that stays inside one aligned doubleword (the handler guarantees it). One data
+        access; no Address Error for alignment. A run inside one word is one single
+        write of 1-4 bytes (UM Table 12-9); a run across both words of the doubleword is
+        two single writes, high word first: HYPOTHESIS (UM chapter 12 names no 5-7 byte
+        transfer; the D-cache, rung 4, takes these stores on cached addresses)."""
+        vaddr &= M64
+        paddr = self._translate(vaddr)
+        first = 4 - (paddr & 3)
+        if size > first:
+            rest = size - first
+            sclocks = self.bus.write(
+                paddr, first, (value >> (8 * rest)) & ((1 << (8 * first)) - 1), STORE
+            )
+            sclocks += self.bus.write(paddr + first, rest, value & ((1 << (8 * rest)) - 1), STORE)
+        else:
+            sclocks = self.bus.write(paddr, size, value & ((1 << (8 * size)) - 1), STORE)
+        self._charge(sclocks)
 
     # -- conveniences for tests and hosts ----------------------------------------------
 

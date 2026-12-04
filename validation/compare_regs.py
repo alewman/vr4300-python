@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Rung 1's gate: run one of krom's CPUTest programs from its entry point and compare the
+core's registers with MAME's, instruction by instruction (MAME is a closed-box detector,
+tier 5; docs/mame-oracle.md, docs/validation.md).
+
+The method is r3000a-python's rung-2 lockstep (validation/compare_regs.py there; MIT,
+ours), rewritten for the VR4300 and the N64. MAME's trace (``scripts/mame_trace.py --cp0
+--regs-to-trace``) gives one line per instruction: the PC, the 31 GPRs, HI, LO and CP0 SR,
+LLAddr and EPC **before** the instruction at that PC runs. MAME's trace starts after the
+instruction at the cartridge's entry point (its breakpoint there turns the trace on), so
+the core takes every register from MAME's first line (the handover from IPL3: s4, s6,
+sp...; docs/mame-oracle.md) and the program from ``validation/harness.py``, and then
+steps. Before every step the core's state must equal the line's.
+
+Inputs the CPU does not decide come from MAME and are counted (``harness.py``): a load
+from outside RDRAM (VI_V_CURRENT_LINE, the PI's status...) is answered with the value
+MAME's next line shows in the load's rt; a store outside RDRAM is kept and counted.
+
+The run stops when the program reaches its final ``Loop:`` (``--iterations N``: after N
+whole iterations of it; each is about two frames of VI polling, some 3 M lines), found in
+the ROM by ``harness.final_loop`` or given with ``--loop``.
+
+    nice python3 validation/compare_regs.py ROM --live --record T.zst   # MAME now, keep it
+    nice python3 validation/compare_regs.py ROM --trace T.zst            # replay a recording
+    ... --resync      # at a divergence take MAME's registers and go on, classifying each
+
+A divergence is **classified** when ``classify`` recognises it as a documented difference
+between MAME and this core (each class names its evidence); an unclassified divergence
+fails the run. Exit 0 when the final loop was reached and every divergence (if any, with
+``--resync``) is classified.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+# VR4300_SRC: another copy of the package (seeded faults run mutants this way).
+sys.path.insert(0, os.environ.get("VR4300_SRC", str(ROOT / "src")))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from harness import Harness, final_loop, read_rom  # noqa: E402
+
+from vr4300_python import VR4300  # noqa: E402
+from vr4300_python._bits import M32, M64, s32, s64, sext32, sext35  # noqa: E402
+from vr4300_python.disasm import disassemble  # noqa: E402
+
+#: The fields of a line, in MAME's order (scripts/mame_trace.py --cp0).
+NAMES = ["pc", *(f"r{n}" for n in range(1, 32)), "hi", "lo", "SR", "LLAddr", "EPC"]
+WIDTH = len(NAMES)
+HI, LO, SR, LLADDR, EPC = 32, 33, 34, 35, 36
+#: Loads whose rt shows the loaded value on the next line: primary opcode -> bytes.
+LOADS = {0x20: 1, 0x21: 2, 0x23: 4, 0x24: 1, 0x25: 2, 0x27: 4, 0x30: 4, 0x34: 8, 0x37: 8}
+
+
+# -- traces: MAME's text, and a compact recording ------------------------------------------
+
+
+def parse_mame(lines):
+    """MAME's ``T pc r1..r31 hi lo SR LLAddr EPC totalcycles`` lines as lists of ints."""
+    for line in lines:
+        if line.startswith("T "):
+            tokens = line.split()
+            yield [int(t, 16) for t in tokens[1 : WIDTH + 1]]
+
+
+def parse_recording(lines):
+    """The recording's lines: ``pc`` then ``index:value`` for each field that changed."""
+    values = [0] * WIDTH
+    for line in lines:
+        tokens = line.split()
+        values = values[:]
+        values[0] = int(tokens[0], 16)
+        for token in tokens[1:]:
+            index, _, value = token.partition(":")
+            values[int(index)] = int(value, 16)
+        yield values
+
+
+class Recorder:
+    """Writes the compared lines, as deltas, through zstd."""
+
+    def __init__(self, path: Path) -> None:
+        self.process = subprocess.Popen(
+            ["zstd", "-q", "-f", "-3", "-o", str(path)], stdin=subprocess.PIPE, text=True
+        )
+        self.previous = [None] * WIDTH
+
+    def add(self, values: list[int]) -> None:
+        previous = self.previous
+        parts = [f"{values[0]:X}"]
+        parts += [f"{i}:{values[i]:X}" for i in range(1, WIDTH) if values[i] != previous[i]]
+        self.process.stdin.write(" ".join(parts) + "\n")
+        self.previous = values
+
+    def close(self) -> None:
+        self.process.stdin.close()
+        self.process.wait()
+
+
+def replay(path: Path):
+    process = subprocess.Popen(["zstd", "-dc", str(path)], stdout=subprocess.PIPE, text=True)
+    yield from parse_recording(process.stdout)
+    process.wait()
+
+
+def live(rom: Path, workdir: Path, frames: int, seconds: int):
+    """Run MAME now and read its trace through a FIFO (nothing of it is written to disk)."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    fifo = workdir / "T.trace"
+    if fifo.exists():
+        raise SystemExit(f"{fifo} exists: give another --work directory")
+    os.mkfifo(fifo)
+    mame = subprocess.Popen(
+        [
+            "python3", "-I", str(ROOT / "scripts" / "mame_trace.py"), str(rom), "--cp0",
+            "--regs-to-trace", "--frames", str(frames), "--seconds", str(seconds), "--max-mb",
+            "100000", "--out", str(workdir),
+        ],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    try:
+        with fifo.open(encoding="latin-1") as handle:
+            yield from parse_mame(handle)
+    finally:
+        if mame.poll() is None:
+            os.killpg(mame.pid, signal.SIGTERM)  # MAME blocks on the FIFO once we stop
+        mame.wait()
+        fifo.unlink()  # the FIFO this run made (it holds no data)
+
+
+# -- classification of a divergence --------------------------------------------------------
+
+
+def classify(op: int, before: list[int], mame: list[int], core: list[int]) -> str | None:
+    """Name a divergence after the instruction ``op`` when it is a documented difference
+    between MAME and the core; None otherwise. ``before`` is the state both started from,
+    ``mame`` and ``core`` the states after."""
+    diff = {i for i in range(WIDTH) if mame[i] != core[i]}
+    primary, funct = op >> 26, op & 63
+    rs, rt, rd, sa = (op >> 21) & 31, (op >> 16) & 31, (op >> 11) & 31, (op >> 6) & 31
+    if primary == 0 and funct in (3, 7) and diff == {rd}:  # SRA, SRAV
+        shift = sa if funct == 3 else before[rs] & 31
+        manual = sext32(s32(before[rt]) >> shift)
+        if mame[rd] == manual and core[rd] == sext32(before[rt] >> shift):
+            return (
+                "SRA/SRAV of a register that is not a sign-extended 32-bit value: MAME gives "
+                "the manual's result (p.509), the core n64brew's OBSERVED one (decision 4)"
+            )
+    if primary == 0 and funct == 0x18 and diff <= {HI, LO}:  # MULT
+        manual = (s32(before[rs]) * s32(before[rt])) & M64
+        if (mame[LO], mame[HI]) == (sext32(manual), sext32(manual >> 32)):
+            product = (s64(before[rs]) * s64(sext35(before[rt]))) & M64
+            if (core[LO], core[HI]) == (sext32(product), sext32(product >> 32)):
+                return (
+                    "MULT of registers that are not sign-extended 32-bit values: MAME "
+                    "multiplies bits 31-0, the core n64brew's 64-by-35-bit product (decision 4)"
+                )
+    if primary == 0 and funct in (0x1A, 0x1B, 0x1E, 0x1F) and diff <= {HI, LO}:
+        divisor = before[rt] if funct >= 0x1E else before[rt] & M32
+        if funct == 0x1A:
+            divisor = sext35(before[rt])
+        if divisor == 0:
+            return (
+                f"divide by zero: MAME gives HI={mame[HI]:X} LO={mame[LO]:X}, the core "
+                "nemu64-test div.rs's expectation (U1/U3, HYPOTHESIS)"
+            )
+        if funct == 0x1A and sext32(before[rt]) != before[rt]:
+            return (
+                "DIV by a register that is not a sign-extended 32-bit value: the core "
+                "follows n64brew's 35-bit divisor (decision 4), MAME the low 32 bits"
+            )
+    return None
+
+
+# -- the lockstep --------------------------------------------------------------------------
+
+
+def core_values(core: VR4300) -> list[int]:
+    cp0 = core.cp0
+    return [
+        core.pc, *core.gpr[1:], core.hi, core.lo,
+        cp0[12] & M32, cp0[17] & M32, cp0[14],
+    ]  # fmt: skip
+
+
+def mame_values(line: list[int]) -> list[int]:
+    """MAME's line in the core's terms: the PC and EPC sign-extended (MAME prints 32-bit
+    addresses; OBSERVED), SR and LLAddr as 32-bit registers."""
+    values = line[:]
+    values[0] = sext32(line[0])
+    values[EPC] = sext32(line[EPC])
+    return values
+
+
+def take(core: VR4300, line: list[int]) -> None:
+    """Load MAME's state into the core (the handover, or a resync)."""
+    core.pc = sext32(line[0])
+    core.gpr[1:] = line[1:32]
+    core.hi, core.lo = line[HI], line[LO]
+    core.cp0[12], core.cp0[17], core.cp0[14] = line[SR], line[LLADDR], sext32(line[EPC])
+    core.delay_target = -1
+
+
+class Lockstep:
+    def __init__(self, rom: Path, lines, loop: int, iterations: int) -> None:
+        data, entry = read_rom(rom)
+        self.harness = Harness(data, entry, serve=self.serve)
+        self.core = VR4300(self.harness)
+        self.lines = lines
+        self.loop = loop
+        self.iterations = iterations
+        self.op = 0
+        self.next: list[int] | None = None
+        self.unserved: Counter = Counter()
+
+    def serve(self, paddr: int, size: int) -> int | None:
+        """MAME's value for the load now running: its rt on the next line."""
+        size_of = LOADS.get(self.op >> 26)
+        rt = (self.op >> 16) & 31
+        if size_of is None or rt == 0 or self.next is None:
+            self.unserved["not a plain load to a register, or the trace's end"] += 1
+            return None
+        return self.next[rt] & ((1 << (8 * size)) - 1)
+
+    def run(self, show: int, resync: bool, recorder: Recorder | None, limit: int | None):
+        core = self.core
+        lines = iter(self.lines)
+        line = next(lines, None)
+        if line is None:
+            raise SystemExit("the trace is empty")
+        take(core, line)
+        compared = arrivals = 0
+        divergences: list[tuple] = []
+        reasons: Counter = Counter()
+        before: list[int] | None = None
+        previous_op = 0
+        reached = False
+        stopped = ""
+        while line is not None:
+            if recorder is not None:
+                recorder.add(line)
+            mame = mame_values(line)
+            ours = core_values(core)
+            if ours != mame:
+                diffs = [(NAMES[i], ours[i], mame[i]) for i in range(WIDTH) if ours[i] != mame[i]]
+                reason = classify(previous_op, before, mame, ours) if before else None
+                divergences.append((compared, line[0], previous_op, diffs, reason))
+                reasons[reason or "UNCLASSIFIED"] += 1
+                if len(divergences) <= show:
+                    where = before[0] if before else 0
+                    print(
+                        f"line {compared + 1}: after {where:08X} {disassemble(previous_op, where)}"
+                    )
+                    for name, a, b in diffs:
+                        print(f"    {name:6} core {a:016X}  MAME {b:016X}")
+                    if reason:
+                        print(f"    classified: {reason}")
+                if not resync:
+                    stopped = "first divergence"
+                    break
+                take(core, line)
+            compared += 1
+            if line[0] == self.loop:
+                arrivals += 1
+                if arrivals > self.iterations:
+                    reached = True
+                    break
+            if limit is not None and compared >= limit:
+                stopped = "--limit"
+                break
+            self.next = next(lines, None)
+            # The word about to run (for serve() and the classification), read from RDRAM
+            # without a bus request: the programs run from kseg0 RDRAM.
+            address = core.pc & 0x1FFFFFFC
+            self.op = int.from_bytes(self.harness.ram[address : address + 4], "big")
+            before = mame
+            previous_op = self.op
+            try:
+                core.step()
+            except NotImplementedError as error:
+                stopped = f"the core stopped at line {compared}: {error}"
+                break
+            line = self.next
+        if line is None and not stopped:
+            stopped = "the trace ended before the final loop"
+        return compared, divergences, reasons, reached, arrivals, stopped
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("rom", type=Path)
+    parser.add_argument("--trace", type=Path, help="replay a recording (.zst) made with --record")
+    parser.add_argument("--mame-log", type=Path, help="read a plain error.log of mame_trace.py")
+    parser.add_argument("--live", action="store_true", help="run MAME now (MAME_ROMPATH)")
+    parser.add_argument("--record", type=Path, help="with --live: keep the compared lines (.zst)")
+    parser.add_argument("--work", type=Path, help="MAME's working directory for --live")
+    parser.add_argument("--frames", type=int, default=600, help="MAME's frame limit (--live)")
+    parser.add_argument("--seconds", type=int, default=12, help="MAME's -seconds_to_run")
+    parser.add_argument("--loop", type=lambda s: int(s, 16), help="the final loop's address")
+    parser.add_argument(
+        "--iterations", type=int, default=0, help="whole loop iterations compared (0: to its start)"
+    )
+    parser.add_argument("--resync", action="store_true", help="take MAME's state and go on")
+    parser.add_argument("--show", type=int, default=5, help="divergences to print")
+    parser.add_argument("--limit", type=int, help="stop after this many lines")
+    args = parser.parse_args()
+    if sum((args.live, args.trace is not None, args.mame_log is not None)) != 1:
+        parser.error("give one of --live, --trace, --mame-log")
+    data, entry = read_rom(args.rom)
+    loop = args.loop
+    if loop is None:
+        candidates = final_loop(data, entry)
+        if not candidates:
+            raise SystemExit("no final loop found: give --loop")
+        loop = candidates[0]
+    if args.live:
+        if not os.environ.get("MAME_ROMPATH"):
+            raise SystemExit("set MAME_ROMPATH to the folder holding MAME's n64.zip")
+        work = args.work or ROOT / "tests" / "mame_traces" / f"live-{args.rom.stem}-{os.getpid()}"
+        lines = live(args.rom, work, args.frames, args.seconds)
+    elif args.mame_log:
+        lines = parse_mame(args.mame_log.open(encoding="latin-1"))
+    else:
+        lines = replay(args.trace)
+    recorder = Recorder(args.record) if args.record else None
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    run = Lockstep(args.rom, lines, loop, args.iterations)
+    try:
+        compared, divergences, reasons, reached, arrivals, stopped = run.run(
+            args.show, args.resync, recorder, args.limit
+        )
+    finally:
+        if recorder is not None:
+            recorder.close()
+        if args.live:
+            lines.close()
+    harness = run.harness
+    print(f"ROM {args.rom.name}: entry {entry:08X}, final loop {loop:08X}")
+    reads = ", ".join(f"{r} {how} {n}" for (r, how), n in sorted(harness.reads.items()))
+    writes = ", ".join(f"{r} {n}" for r, n in sorted(harness.writes.items()))
+    print(f"outside RDRAM: reads {reads or 'none'}; writes {writes or 'none'}")
+    for reason, n in run.unserved.items():
+        print(f"    unserved: {n} x {reason}")
+    unclassified = reasons.pop("UNCLASSIFIED", 0)
+    for reason, n in reasons.most_common():
+        print(f"    classified x {n}: {reason}")
+    if args.resync and divergences:
+        kinds = Counter(
+            (disassemble(op, 0).split()[0], tuple(d[0] for d in diffs))
+            for _, _, op, diffs, reason in divergences
+            if reason is None
+        )
+        for (mnemonic, names), n in kinds.most_common(10):
+            print(f"    unclassified: {mnemonic} {' '.join(names)} x {n}")
+    status = "reached" if reached else f"NOT reached ({stopped})"
+    print(
+        f"lockstep: {compared} lines compared; {len(divergences)} divergences "
+        f"({len(divergences) - unclassified} classified, {unclassified} unclassified); "
+        f"final loop {status} after {arrivals} arrivals"
+    )
+    return 0 if reached and unclassified == 0 and (args.resync or not divergences) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

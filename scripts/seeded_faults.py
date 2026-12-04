@@ -66,6 +66,51 @@ FAULTS = [
     ("bus.py", "{1.5: 3, 2: 4", "{1.5: 2, 2: 4", "SClock to half-PClock at 1:1.5"),
     ("_system.py", "        self._exception(EXC_RI)", "        pass", "reserved cells raise RI"),
     ("_fpu.py", "FCR31_CAUSE_E = 1 << 17", "FCR31_CAUSE_E = 1 << 16", "the E cause bit"),
+    # rung 1 (era3-05): the four the brief names, and a few more
+    (
+        "cpu.py",
+        "        elif target >= 0:\n            self.pc = target\n",
+        "        elif self.delay_target >= 0:\n            self.pc = self.delay_target\n"
+        "            self.delay_target = -1\n",
+        "a taken branch's delay slot skipped",
+    ),
+    (
+        "cpu.py",
+        "self.pc = (pc + 8) & M64  # a likely",
+        "self.pc = (pc + 4) & M64  # a likely",
+        "a likely branch not taken runs its delay slot",
+    ),
+    (
+        "_arith.py",
+        "(gpr[(op >> 21) & 31] + gpr[(op >> 16) & 31]) & M64",
+        "(gpr[(op >> 21) & 31] + gpr[(op >> 16) & 31]) & 0xFFFFFFFF",
+        "DADDU without the 64-bit carry",
+    ),
+    (
+        "_shift.py",
+        "sext32(gpr[(op >> 16) & 31] >> ((op >> 6) & 31))",
+        "sext32(sext32(gpr[(op >> 16) & 31]) >> ((op >> 6) & 31))",
+        "SRA as the manual says, not as the N64 does",
+    ),
+    (
+        "_muldiv.py",
+        "s64(sext35(gpr[(op >> 16) & 31]))",
+        "s64(sext32(gpr[(op >> 16) & 31]))",
+        "MULT's rt read from bit 31, not bit 34",
+    ),
+    (
+        "_loadstore.py",
+        "        self.ll_bit = 1\n\n    def _op_lld",
+        "        self.ll_bit = 0\n\n    def _op_lld",
+        "LL not setting the LLbit",
+    ),
+    ("_system.py", "        self.ll_bit = 0", "        pass", "ERET keeping the LLbit"),
+    (
+        "_branch.py",
+        "return (pc + 4 + (sext16(op) << 2)) & M64",
+        "return (pc + (sext16(op) << 2)) & M64",
+        "branch target from the branch, not its slot",
+    ),
 ]
 
 
