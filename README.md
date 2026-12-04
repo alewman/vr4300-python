@@ -11,17 +11,31 @@ its write buffer and its five-stage pipeline. The first board to use it is
 [n64-python](../n64-python) (Phase 0 beside this one); the iQue Player and the 64DD are
 the same CPU.
 
-**Status (2026-11-25): Phase 0 only.** Documents, pinned references, fetch scripts, a
-MAME trace recipe that ran, and the handoff brief. **No emulator code.** Local git only,
-no remote.
+**Status (2026-12-04): rung 0 passes** ([docs/status.md](docs/status.md)). The decode
+table is generated from the manual's opcode figures (UM Figures 16-1 and 17-3: 672 cells,
+every one decoding to its own row); a disassembler prints MAME's text and agrees with MAME
+0.285 on all 35,623,888 lines of krom's CPUADD trace and on every cell of a `dasm` probe
+outside nine known classes where MAME's MIPS IV decoder and the VR4300 differ; the register
+file, cold reset and snapshots, and the SysAD request protocol exist; the handlers keep to a
+declared subset, linted from the first handler ([docs/handler-subset.md](docs/handler-subset.md)).
+**No instruction semantics yet** (rung 1 is next). "Agrees with MAME" is about decoding and
+text, not hardware. Local git only, no remote; the open decisions are recorded in
+[docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
-[docs/handoff-brief.md](docs/handoff-brief.md).
+[docs/handoff-brief.md](docs/handoff-brief.md) and [docs/status.md](docs/status.md).
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install "pytest>=8"
+.venv/bin/python -m pytest -q                  # rung 0; PyPy 3.11 the same
+python3 scripts/gen_decode.py --check          # the decode table matches the transcription
+```
 
 ```sh
 python -I scripts/fetch_references.py          # manuals, test ROMs, comparators -> reference/
 python -I scripts/fetch_wiki.py                # pinned n64brew wiki revisions -> reference/wiki/
-MAME_ROMPATH=... python -I scripts/mame_trace.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64
+MAME_ROMPATH=... python -I scripts/mame_trace.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64 --opcode
+MAME_ROMPATH=... python -I scripts/mame_dasm_probe.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64
 ```
 
 Nothing fetched is committed (`reference/` is ignored). The test ROMs fetched include

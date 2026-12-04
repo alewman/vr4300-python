@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+"""ChipState: a snapshot of everything inside the VR4300 that the core models so far.
+
+A snapshot loads into a fresh chip and the chip continues identically (the sh2-rust lesson
+of 2026-11-25, handoff-brief "Snapshots"). Rung 0 holds the architectural registers, the
+branch-delay state, the pending exception and the time; each later rung adds its state
+here in the same commit (the TLB at rung 2, the caches and write buffer at rung 4, the
+pipeline's stall state at rung 5), and tests/test_state.py checks that every attribute of
+the chip is in the snapshot, so nothing is left out by accident.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields
+
+
+@dataclass(frozen=True)
+class ChipState:
+    gpr: tuple[int, ...]  # 32 general registers, 64 bits each; gpr[0] is always 0
+    hi: int  # HI and LO, 64 bits each
+    lo: int
+    pc: int  # the virtual address of the next instruction (64 bits, sign-extended)
+    delay_target: int  # -1, or the branch target the next instruction (a delay slot) leads to
+    ll_bit: int  # LLbit (UM 16, LL/SC)
+    cp0: tuple[int, ...]  # 32 CP0 registers as stored (rung 2 gives them their behaviour)
+    fpr: tuple[int, ...]  # 32 FPU registers, 64 bits each (FGR0-FGR31, UM 7.2)
+    fcr0: int  # FPU Implementation/Revision
+    fcr31: int  # FPU Control/Status
+    exc_code: int  # -1, or the ExcCode an instruction raised and step() has not yet taken
+    time: int  # half-PClocks since construction
+
+    def to_dict(self) -> dict:
+        """Plain types only (lists and integers), for JSON."""
+        return {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(self).items()}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> ChipState:
+        names = {f.name for f in fields(cls)}
+        if set(data) != names:
+            raise ValueError(f"fields differ: {sorted(set(data) ^ names)}")
+        return cls(**{k: tuple(v) if isinstance(v, list) else v for k, v in data.items()})
+
+
+STATE_FIELDS = tuple(f.name for f in fields(ChipState))
+
+__all__ = ["STATE_FIELDS", "ChipState"]

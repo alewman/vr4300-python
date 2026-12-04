@@ -14,7 +14,10 @@ The run boots MAME's ``n64`` driver, which needs the MAME romset ``n64.zip``
 folder named by ``MAME_ROMPATH``. That romset is read in place; nothing from it
 is copied. Output goes to a fresh directory under ``tests/mame_traces/``
 (ignored): ``error.log`` holds one line per instruction,
-``T pc r1 .. r31 hi lo totalcycles``, collapsed by ``noloop``.
+``T pc r1 .. r31 hi lo totalcycles``, collapsed by ``noloop``, and ``T.trace`` holds
+MAME's disassembly of each instruction. ``--opcode`` prefixes each ``T.trace`` line with
+``OP=<the instruction word>`` (rung 0: ``scripts/compare_disasm.py`` disassembles the
+same word and compares the text).
 
 The trace stops after ``--frames`` emulated frames (default 1: about 1.56 M
 VR4300 cycles at 93.75 MHz), then MAME exits. A file-size cap (``--max-mb``)
@@ -37,18 +40,24 @@ CPUS = {"maincpu": ":maincpu", "rsp": ":rsp"}
 # manager.machine.devices[":maincpu"].state. Lower-case "r1" names do not exist and
 # make the trace action print nothing (the first run's trap).
 REGISTERS = (
-    "at,v0,v1,a0,a1,a2,a3,t0,t1,t2,t3,t4,t5,t6,t7,"
-    "s0,s1,s2,s3,s4,s5,s6,s7,t8,t9,k0,k1,gp,sp,fp,ra"
+    "at,v0,v1,a0,a1,a2,a3,t0,t1,t2,t3,t4,t5,t6,t7,s0,s1,s2,s3,s4,s5,s6,s7,t8,t9,k0,k1,gp,sp,fp,ra"
 )
 
 
-def lua_script(cpu: str, frames: int, entry: int | None) -> str:
+def lua_script(
+    cpu: str, frames: int, entry: int | None, opcode: bool = False, regs: bool = True
+) -> str:
     # The RSP's symbols are R1-R31 (and V0-V31, 128 bits wide, not printable here).
     rsp = ",".join(f"R{n}" for n in range(1, 32))
     fields = f"pc,{REGISTERS},hi,lo" if cpu == "maincpu" else f"pc,{rsp}"
     count = fields.count(",") + 1
     fmt = " ".join(["T"] + ["%X"] * count + ["%d"])
-    trace = f"trace T.trace,{CPUS[cpu]},noloop,{{logerror \"{fmt}\\\\n\",{fields},totalcycles}}"
+    # --opcode: a dword read of the program space at the PC, masked to MAME's 32-bit
+    # logical addresses (trap 2), written before MAME's own text on each trace line.
+    # The trace command takes one action: both commands go inside its braces.
+    prefix = 'tracelog "OP=%08X ",d@(pc&ffffffff);' if opcode else ""
+    log = f'logerror "{fmt}\\\\n",{fields},totalcycles' if regs else ""
+    trace = f"trace T.trace,{CPUS[cpu]},noloop,{{{prefix}{log}}}"
     if entry is None:
         start = [f"dbg:command('{trace}')"]
     else:
@@ -56,20 +65,25 @@ def lua_script(cpu: str, frames: int, entry: int | None) -> str:
         # is Nintendo's (the PIF ROM, and the IPL3 most cartridges carry) and is
         # neither traced nor read.
         start = [f"dbg:command('bpset {entry:X},1,{{{trace};go}}')"]
-    return "\n".join([
-        "local dbg = manager.machine.debugger",
-        f'dbg.visible_cpu = manager.machine.devices["{CPUS[cpu]}"]',
-        *start,
-        "dbg:command('go')",
-        "frames = 0",
-        "subscription = emu.add_machine_frame_notifier(function()",
-        "  frames = frames + 1",
-        f"  if frames >= {frames} then",
-        "    dbg:command('trace off')",
-        "    manager.machine:exit()",
-        "  end",
-        "end)",
-    ]) + "\n"
+    return (
+        "\n".join(
+            [
+                "local dbg = manager.machine.debugger",
+                f'dbg.visible_cpu = manager.machine.devices["{CPUS[cpu]}"]',
+                *start,
+                "dbg:command('go')",
+                "frames = 0",
+                "subscription = emu.add_machine_frame_notifier(function()",
+                "  frames = frames + 1",
+                f"  if frames >= {frames} then",
+                "    dbg:command('trace off')",
+                "    manager.machine:exit()",
+                "  end",
+                "end)",
+            ]
+        )
+        + "\n"
+    )
 
 
 def main() -> int:
@@ -79,26 +93,64 @@ def main() -> int:
     parser.add_argument("--frames", type=int, default=1)
     parser.add_argument("--max-mb", type=int, default=400)
     parser.add_argument("--driver", default="n64")
-    parser.add_argument("--from-reset", action="store_true",
-                        help="trace from reset (includes Nintendo's PIF boot code: never commit or read it)")
+    parser.add_argument(
+        "--opcode",
+        action="store_true",
+        help="prefix each T.trace line with OP=<instruction word> (compare_disasm.py)",
+    )
+    parser.add_argument(
+        "--no-regs",
+        action="store_true",
+        help="leave the register line out of error.log (a longer disassembly trace)",
+    )
+    parser.add_argument(
+        "--from-reset",
+        action="store_true",
+        help="trace from reset (includes Nintendo's PIF boot code: never commit or read it)",
+    )
     args = parser.parse_args()
     rompath = os.environ.get("MAME_ROMPATH")
     if not rompath:
         print("set MAME_ROMPATH to the folder holding n64.zip")
         return 2
-    out = ROOT / "tests" / "mame_traces" / f"{args.cart.stem}-{args.cpu}"
+    out = (
+        ROOT
+        / "tests"
+        / "mame_traces"
+        / f"{args.cart.stem}-{args.cpu}{'-op' if args.opcode else ''}"
+    )
     out.mkdir(parents=True, exist_ok=False)
     entry = None
     if args.cpu == "maincpu" and not args.from_reset:
         with args.cart.open("rb") as handle:
             header = handle.read(0x40)
         entry = int.from_bytes(header[8:12], "big")  # MAME's program space is 32-bit
-    (out / "trace.lua").write_text(lua_script(args.cpu, args.frames, entry), encoding="utf-8")
+    (out / "trace.lua").write_text(
+        lua_script(args.cpu, args.frames, entry, args.opcode, not args.no_regs), encoding="utf-8"
+    )
     command = [
-        "nice", MAME, args.driver, "-cart", str(args.cart.resolve()), "-rompath", rompath,
-        "-video", "none", "-sound", "none", "-nothrottle", "-noreadconfig", "-skip_gameinfo",
-        "-debug", "-debugger", "none", "-log", "-autoboot_script", "trace.lua",
-        "-seconds_to_run", "5",
+        "nice",
+        MAME,
+        args.driver,
+        "-cart",
+        str(args.cart.resolve()),
+        "-rompath",
+        rompath,
+        "-video",
+        "none",
+        "-sound",
+        "none",
+        "-nothrottle",
+        "-noreadconfig",
+        "-skip_gameinfo",
+        "-debug",
+        "-debugger",
+        "none",
+        "-log",
+        "-autoboot_script",
+        "trace.lua",
+        "-seconds_to_run",
+        "5",
     ]
     cap = args.max_mb << 20
 
@@ -107,7 +159,11 @@ def main() -> int:
 
     result = subprocess.run(command, cwd=out, preexec_fn=limit, check=False)
     log = out / "error.log"
-    lines = sum(1 for line in log.open(encoding="latin-1") if line.startswith("T ")) if log.exists() else 0
+    lines = (
+        sum(1 for line in log.open(encoding="latin-1") if line.startswith("T "))
+        if log.exists()
+        else 0
+    )
     print(f"exit {result.returncode}; {lines} trace lines in {log}")
     return 0
 

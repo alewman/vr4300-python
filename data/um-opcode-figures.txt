@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: MIT
+# The VR4300's opcode figures, transcribed by hand (2026-12-04, era3-04) from NEC's
+# VR4300, VR4305, VR4310 64-Bit Microprocessor User's Manual U10504EJ7V0UMJ1 (7th ed.),
+# Figure 16-1 "VR4300 Opcode Bit Encoding" (printed pages 544-545) and Figure 17-3 "Bit
+# Encoding for FPU Instructions" (pages 613-614). Facts only, cited by page (tier 2, DOC).
+# The PDF pages were rendered and read by eye; the pdftotext layout of Figure 17-3's
+# function table puts SUB under MUL, the picture does not.
+#
+# scripts/gen_decode.py reads this file and writes src/vr4300_python/_decode.py.
+#
+# One line per figure row:   <table> <row>  <cell0> ... <cell7>  p<page>
+# A table's heading line:    table <name> <row bits> <column bits> <figure>
+# The field a cell selects is row * 8 + column.
+#
+# Cells are the figure's words. A mark the figure prints after a word, or alone, is
+# written after a colon or alone, in ASCII:
+#   *      asterisk: reserved, "the reserved instruction exception occurs" (16-1 key);
+#          in Figure 17-3 the same.
+#   g      gamma: in 16-1 "cause a reserved instruction exception"; in 17-3 "cause
+#          unimplemented operation exceptions in all current implementations".
+#   f      phi: "invalid but do not cause reserved instruction exceptions" (16-1).
+#   x      xi: "cause a reserved instruction exception on only VR4300 processors".
+#   :d     delta: "valid only for VR4000 processors with CP0 enabled, and cause a
+#          reserved instruction exception on other processors" (CACHE).
+#   :c     chi: "valid only on VR4000 series processors" (ERET).
+#   :e     epsilon: "valid in the 64-bit mode and 32-bit Kernel mode. In the 32-bit User
+#          or Supervisor mode, this code generates the reserved instruction exception."
+#   :h     eta (17-3): "valid only when use of the MIPS III instruction set is enabled.
+#          ... disabled (in the 32 bit User/Supervisor mode), the unimplemented operation
+#          exception occurs."
+#   CO     COPz rs rows 2-3 (bit 25 set): one box labelled CO, "coprocessor operation";
+#          the function field then selects (CP0 Function, or the FPU function table).
+#   -      Figure 17-3's Opcode table leaves the cell blank (a non-FPU opcode).
+
+table primary 31..29 28..26 16-1
+primary 0  SPECIAL  REGIMM    J        JAL      BEQ      BNE      BLEZ     BGTZ      p544
+primary 1  ADDI     ADDIU     SLTI     SLTIU    ANDI     ORI      XORI     LUI       p544
+primary 2  COP0     COP1      COP2     *        BEQL     BNEL     BLEZL    BGTZL     p544
+primary 3  DADDI:e  DADDIU:e  LDL:e    LDR:e    *        *        *        *         p544
+primary 4  LB       LH        LWL      LW       LBU      LHU      LWR      LWU:e     p544
+primary 5  SB       SH        SWL      SW       SDL:e    SDR:e    SWR      CACHE:d   p544
+primary 6  LL       LWC1      LWC2     *        LLD:e    LDC1     LDC2     LD:e      p544
+primary 7  SC       SWC1      SWC2     *        SCD:e    SDC1     SDC2     SD:e      p544
+
+table special 5..3 2..0 16-1
+special 0  SLL      *         SRL      SRA      SLLV     *        SRLV     SRAV      p544
+special 1  JR       JALR      *        *        SYSCALL  BREAK    *        SYNC      p544
+special 2  MFHI     MTHI      MFLO     MTLO     DSLLV:e  *        DSRLV:e  DSRAV:e   p544
+special 3  MULT     MULTU     DIV      DIVU     DMULT:e  DMULTU:e DDIV:e   DDIVU:e   p544
+special 4  ADD      ADDU      SUB      SUBU     AND      OR       XOR      NOR       p544
+special 5  *        *         SLT      SLTU     DADD:e   DADDU:e  DSUB:e   DSUBU:e   p544
+special 6  TGE      TGEU      TLT      TLTU     TEQ      *        TNE      *         p544
+special 7  DSLL:e   *         DSRL:e   DSRA:e   DSLL32:e *        DSRL32:e DSRA32:e  p544
+
+table regimm 20..19 18..16 16-1
+regimm 0   BLTZ     BGEZ      BLTZL    BGEZL    *        *        *        *         p544
+regimm 1   TGEI     TGEIU     TLTI     TLTIU    TEQI     *        TNEI     *         p544
+regimm 2   BLTZAL   BGEZAL    BLTZALL  BGEZALL  *        *        *        *         p544
+regimm 3   *        *         *        *        *        *        *        *         p544
+
+table copz_rs 25..24 23..21 16-1
+copz_rs 0  MF       DMF:e     CF       g        MT       DMT:e    CT       g         p544
+copz_rs 1  BC       g         g        g        g        g        g        g         p544
+copz_rs 2  CO       CO        CO       CO       CO       CO       CO       CO        p544
+copz_rs 3  CO       CO        CO       CO       CO       CO       CO       CO        p544
+
+table copz_rt 20..19 18..16 16-1
+copz_rt 0  BCF      BCT       BCFL     BCTL     g        g        g        g         p545
+copz_rt 1  g        g         g        g        g        g        g        g         p545
+copz_rt 2  g        g         g        g        g        g        g        g         p545
+copz_rt 3  g        g         g        g        g        g        g        g         p545
+
+# The figure labels the eight rows 0, 1, 2, 3, 0, 1, 2, 3 (field values 0-7): rows 4-7
+# below are its second 0-3.
+table cp0_function 5..3 2..0 16-1
+cp0_function 0  f   TLBR      TLBWI    f        f        f        TLBWR    f         p545
+cp0_function 1  TLBP f        f        f        f        f        f        f         p545
+cp0_function 2  x   f         f        f        f        f        f        f         p545
+cp0_function 3  ERET:c f      f        f        f        f        f        f         p545
+cp0_function 4  f   f         f        f        f        f        f        f         p545
+cp0_function 5  f   f         f        f        f        f        f        f         p545
+cp0_function 6  f   f         f        f        f        f        f        f         p545
+cp0_function 7  f   f         f        f        f        f        f        f         p545
+
+table fpu_opcode 31..29 28..26 17-3
+fpu_opcode 0  -     -         -        -        -        -        -        -         p613
+fpu_opcode 1  -     -         -        -        -        -        -        -         p613
+fpu_opcode 2  -     COP1      -        -        -        -        -        -         p613
+fpu_opcode 3  -     -         -        -        -        -        -        -         p613
+fpu_opcode 4  -     -         -        -        -        -        -        -         p613
+fpu_opcode 5  -     -         -        -        -        -        -        -         p613
+fpu_opcode 6  -     LWC1      -        -        -        LDC1     -        -         p613
+fpu_opcode 7  -     SWC1      -        -        -        SDC1     -        -         p613
+
+table fpu_sub 25..24 23..21 17-3
+fpu_sub 0  MF       DMF:h     CF       g        MT       DMT:h    CT       g         p613
+fpu_sub 1  BC       g         g        g        g        g        g        g         p613
+fpu_sub 2  S        D         g        g        W        L:h      g        g         p613
+fpu_sub 3  g        g         g        g        g        g        g        g         p613
+
+table fpu_br 20..19 18..16 17-3
+fpu_br 0   BCF      BCT       BCFL     BCTL     *        *        *        *         p613
+fpu_br 1   *        *         *        *        *        *        *        *         p613
+fpu_br 2   *        *         *        *        *        *        *        *         p613
+fpu_br 3   *        *         *        *        *        *        *        *         p613
+
+table fpu_function 5..3 2..0 17-3
+fpu_function 0  ADD     SUB       MUL       DIV       SQRT     ABS      MOV      NEG      p614
+fpu_function 1  ROUND.L:h TRUNC.L:h CEIL.L:h FLOOR.L:h ROUND.W TRUNC.W CEIL.W FLOOR.W p614
+fpu_function 2  g       g         g         g         g        g        g        g        p614
+fpu_function 3  g       g         g         g         g        g        g        g        p614
+fpu_function 4  CVT.S   CVT.D     g         g         CVT.W    CVT.L:h  g        g        p614
+fpu_function 5  g       g         g         g         g        g        g        g        p614
+fpu_function 6  C.F     C.UN      C.EQ      C.UEQ     C.OLT    C.ULT    C.OLE    C.ULE    p614
+fpu_function 7  C.SF    C.NGLE    C.SEQ     C.NGL     C.LT     C.NGE    C.LE     C.NGT    p614
+
+# Which formats each FPU function accepts: the "valid only" sentence of each
+# instruction's page in chapter 17 (page given). A format not listed is not valid for
+# that function; Figure 17-3 does not say what an invalid (fmt, function) pair does
+# (decode: "fmt", provisional, docs/decode.md).
+#         function   formats  page
+formats ABS        S,D      p559
+formats ADD        S,D      p560
+formats C          S,D      p565
+formats CEIL.L     S,D      p567
+formats CEIL.W     S,D      p569
+formats CVT.D      S,W,L    p573
+formats CVT.L      S,D      p575
+formats CVT.S      D,W,L    p577
+formats CVT.W      S,D      p579
+formats DIV        S,D      p581
+formats FLOOR.L    S,D      p586
+formats FLOOR.W    S,D      p588
+formats MOV        S,D      p595
+formats MUL        S,D      p597
+formats NEG        S,D      p598
+formats ROUND.L    S,D      p599
+formats ROUND.W    S,D      p601
+formats SQRT       S,D      p605
+formats SUB        S,D      p606
+formats TRUNC.L    S,D      p609
+formats TRUNC.W    S,D      p612

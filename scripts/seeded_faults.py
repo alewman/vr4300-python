@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Rung 0's gate proves it can fail: one-line faults, each run through pytest, each caught.
+
+Each fault copies ``src/`` to a fresh scratch directory (fresh timestamps, the 2026-11-13
+lesson), changes one line, and runs the test suite against the copy (``VR4300_SRC``). A
+fault the suite does not catch is printed as a blind spot and the script exits 1. The
+handler lint's own seeded faults are in tests/test_handler_subset.py.
+
+    python scripts/seeded_faults.py            # all faults
+    python scripts/seeded_faults.py --list
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: (file under src/vr4300_python, text to find (once), replacement, what it breaks)
+FAULTS = [
+    (
+        "_decode.py",
+        'Form("ADD", "special", 0x20,',
+        'Form("ADDU", "special", 0x20,',
+        "a decode cell no longer the figure's",
+    ),
+    (
+        "_decode.py",
+        '    if form.mnemonic.startswith("BC"):\n        return COP_RT[z]',
+        '    if form.mnemonic.startswith("XX"):\n        return COP_RT[z]',
+        "COPz BC no longer selects the rt table",
+    ),
+    ("disasm.py", "if value < 10 else", "if value <= 10 else", "MAME's decimal/hex switch"),
+    ("disasm.py", "{mnemonic:<10}", "{mnemonic:<9}", "MAME's mnemonic column"),
+    ("disasm.py", 'f"{R[rs]},{R[rd]}"', 'f"{R[rd]},{R[rs]}"', "MAME's JALR operand order"),
+    ("disasm.py", '"Compare", "SR",', '"Compare", "Status",', "a CP0 register name"),
+    ("disasm.py", '"Fill_I", "Hit_WB_Invalid_D"', '"Fill_I", "Hit_WB_Inv_D"', "a CACHE op name"),
+    ("cpu.py", "not (z == 0 and kernel)", "not (z == 1 and kernel)", "CP0 usable in Kernel mode"),
+    (
+        "cpu.py",
+        '(EXC_RI if "e" in form.marks else EXC_FPE)',
+        "(EXC_RI)",
+        "eta raises the unimplemented operation, not RI",
+    ),
+    ("cpu.py", "STATUS_ERL | STATUS_BEV", "STATUS_ERL", "cold reset sets BEV"),
+    (
+        "cpu.py",
+        "state.delay_target, state.ll_bit",
+        "state.delay_target, 0",
+        "a snapshot field not restored",
+    ),
+    ("cpu.py", "        self.gpr[0] = 0  #", "        pass  #", "r0 hardwired to zero"),
+    (
+        "cpu.py",
+        "block_read(paddr, 2, LOAD)",
+        "block_read(paddr, 4, LOAD)",
+        "an uncached doubleword is a 2-word block",
+    ),
+    ("bus.py", "{1.5: 3, 2: 4", "{1.5: 2, 2: 4", "SClock to half-PClock at 1:1.5"),
+    ("_system.py", "        self._exception(EXC_RI)", "        pass", "reserved cells raise RI"),
+    ("_fpu.py", "FCR31_CAUSE_E = 1 << 17", "FCR31_CAUSE_E = 1 << 16", "the E cause bit"),
+]
+
+
+def run(fault: tuple[str, str, str, str], python: str) -> bool:
+    """True when the suite catches ``fault``."""
+    name, old, new, _why = fault
+    with tempfile.TemporaryDirectory(prefix="vr4300-fault-") as scratch:
+        copy = Path(scratch) / "src"
+        shutil.copytree(ROOT / "src", copy)
+        path = copy / "vr4300_python" / name
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise SystemExit(f"{name}: {old!r} found {text.count(old)} times")
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        env = {**os.environ, "VR4300_SRC": str(copy), "PYTHONDONTWRITEBYTECODE": "1"}
+        result = subprocess.run(
+            [python, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", str(ROOT / "tests")],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.returncode != 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--python", default=sys.executable, help="the interpreter with pytest")
+    args = parser.parse_args()
+    if args.list:
+        for name, _old, _new, why in FAULTS:
+            print(f"{name:12} {why}")
+        return 0
+    missed = 0
+    for fault in FAULTS:
+        caught = run(fault, args.python)
+        missed += not caught
+        print(f"{'caught' if caught else 'MISSED'}  {fault[0]:12} {fault[3]}", flush=True)
+    print(f"seeded faults: {len(FAULTS) - missed} / {len(FAULTS)} caught")
+    return 0 if missed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
