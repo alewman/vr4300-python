@@ -9,6 +9,12 @@ handler lint's own seeded faults are in tests/test_handler_subset.py.
 
     python scripts/seeded_faults.py            # all faults
     python scripts/seeded_faults.py --list
+
+Rung 1: ``--lockstep ROM...`` runs each rung-1 fault (the ones after ``RUNG1``) through
+validation/compare_regs.py instead, replaying each ROM's recording
+(``tests/mame_traces/regs/<ROM>.zst``); a fault is caught when any replay fails.
+
+    python scripts/seeded_faults.py --lockstep CPUADD CPUDADDU LL_LLD_SC_SCD --python pypy3
 """
 
 from __future__ import annotations
@@ -66,7 +72,7 @@ FAULTS = [
     ("bus.py", "{1.5: 3, 2: 4", "{1.5: 2, 2: 4", "SClock to half-PClock at 1:1.5"),
     ("_system.py", "        self._exception(EXC_RI)", "        pass", "reserved cells raise RI"),
     ("_fpu.py", "FCR31_CAUSE_E = 1 << 17", "FCR31_CAUSE_E = 1 << 16", "the E cause bit"),
-    # rung 1 (era3-05): the four the brief names, and a few more
+    # rung 1 (era3-05): the four the brief names, and a few more (from index RUNG1)
     (
         "cpu.py",
         "        elif target >= 0:\n            self.pc = target\n",
@@ -113,9 +119,12 @@ FAULTS = [
     ),
 ]
 
+#: The first rung-1 fault.
+RUNG1 = 16
 
-def run(fault: tuple[str, str, str, str], python: str) -> bool:
-    """True when the suite catches ``fault``."""
+
+def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
+    """True when the suite (or, with ``lockstep``, a replayed lockstep) catches ``fault``."""
     name, old, new, _why = fault
     with tempfile.TemporaryDirectory(prefix="vr4300-fault-") as scratch:
         copy = Path(scratch) / "src"
@@ -126,6 +135,8 @@ def run(fault: tuple[str, str, str, str], python: str) -> bool:
             raise SystemExit(f"{name}: {old!r} found {text.count(old)} times")
         path.write_text(text.replace(old, new), encoding="utf-8")
         env = {**os.environ, "VR4300_SRC": str(copy), "PYTHONDONTWRITEBYTECODE": "1"}
+        if lockstep:
+            return any(_replay(stem, python, env) for stem in lockstep)
         result = subprocess.run(
             [python, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", str(ROOT / "tests")],
             cwd=ROOT,
@@ -137,21 +148,34 @@ def run(fault: tuple[str, str, str, str], python: str) -> bool:
         return result.returncode != 0
 
 
+def _replay(stem: str, python: str, env: dict) -> bool:
+    """True when the lockstep over ``stem``'s recording fails under the mutant."""
+    rom = next((ROOT / "reference" / "src" / "krom-n64" / "CPUTest").rglob(f"{stem}.N64"))
+    record = ROOT / "tests" / "mame_traces" / "regs" / f"{stem}.zst"
+    command = [python, str(ROOT / "validation" / "compare_regs.py"), str(rom), "--trace"]
+    result = subprocess.run(
+        [*command, str(record)], env=env, capture_output=True, text=True, check=False
+    )
+    return result.returncode != 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--python", default=sys.executable, help="the interpreter with pytest")
+    parser.add_argument("--lockstep", nargs="+", metavar="ROM", help="rung-1 faults by replay")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
             print(f"{name:12} {why}")
         return 0
     missed = 0
-    for fault in FAULTS:
-        caught = run(fault, args.python)
+    faults = FAULTS[RUNG1:] if args.lockstep else FAULTS
+    for fault in faults:
+        caught = run(fault, args.python, args.lockstep)
         missed += not caught
         print(f"{'caught' if caught else 'MISSED'}  {fault[0]:12} {fault[3]}", flush=True)
-    print(f"seeded faults: {len(FAULTS) - missed} / {len(FAULTS)} caught")
+    print(f"seeded faults: {len(faults) - missed} / {len(faults)} caught")
     return 0 if missed == 0 else 1
 
 

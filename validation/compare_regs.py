@@ -57,6 +57,8 @@ NAMES = ["pc", *(f"r{n}" for n in range(1, 32)), "hi", "lo", "SR", "LLAddr", "EP
 WIDTH = len(NAMES)
 HI, LO, SR, LLADDR, EPC = 32, 33, 34, 35, 36
 #: Loads whose rt shows the loaded value on the next line: primary opcode -> bytes.
+#: VI_V_CURRENT (n64brew: Video Interface, tier 3): the half-line the krom programs poll.
+VI_V_CURRENT = 0x04400010
 LOADS = {0x20: 1, 0x21: 2, 0x23: 4, 0x24: 1, 0x25: 2, 0x27: 4, 0x30: 4, 0x34: 8, 0x37: 8}
 
 
@@ -179,7 +181,46 @@ def classify(op: int, before: list[int], mame: list[int], core: list[int]) -> st
                 "DIV by a register that is not a sign-extended 32-bit value: the core "
                 "follows n64brew's 35-bit divisor (decision 4), MAME the low 32 bits"
             )
+    if primary in (0x30, 0x34) and diff == {LLADDR}:  # LL, LLD
+        vaddr = (before[rs] + ((op & 0xFFFF) ^ 0x8000) - 0x8000) & M32
+        if mame[LLADDR] == vaddr and core[LLADDR] == (vaddr & 0x1FFFFFFF) >> 4:
+            return SC_LLADDR
+    if primary in (0x38, 0x3C) and diff == {rt} and (mame[rt], core[rt]) == (0, 1):  # SC, SCD
+        return SC_FAILS
     return None
+
+
+#: The LL/SC differences (OBSERVED, MAME 0.285, krom's LL_LLD_SC_SCD): MAME's LLAddr holds
+#: the virtual address and its SC/SCD after an LL fails; the core gives what krom's PNG of
+#: the program on hardware shows (LLAddr 0x3C0 for the line at 0x3C00, SC succeeding: rt 1,
+#: the word stored) and nemu64-test ll_sc.rs expects (tier 3).
+SC_LLADDR = (
+    "LL/LLD: MAME's LLAddr holds the virtual address, the core's bits 31-4 of the physical "
+    "address (krom's LL_LLD_SC_SCD PNG, nemu64-test ll_sc.rs)"
+)
+SC_FAILS = (
+    "SC/SCD after LL: MAME's fails (rt 0, nothing stored), the core's succeeds as krom's "
+    "LL_LLD_SC_SCD PNG shows (rt 1); the core's store is undone so memory follows MAME's"
+)
+
+
+#: Why a trace may end early without a fault of the core's (OBSERVED 2026-12-04, MAME 0.285):
+#: MAME's process ends at the DIV (or DDIV) of the most negative value by -1, the one
+#: quotient that overflows; the trace stops with that instruction's line.
+MAME_DIV_END = (
+    "MAME 0.285 ended at a DIV/DDIV of the most negative value by -1 (OBSERVED: its process "
+    "stops there; the host's divide overflows); the rest ran on the core alone, not compared"
+)
+
+
+def mame_dies_here(op: int, before: list[int] | None) -> bool:
+    """True when ``op``, run from ``before``, is the divide MAME does not survive."""
+    if before is None or op >> 26 or op & 63 not in (0x1A, 0x1E):
+        return False
+    rs, rt = before[(op >> 21) & 31], before[(op >> 16) & 31]
+    if op & 63 == 0x1A:
+        return sext32(rs) == 0xFFFFFFFF80000000 and sext32(rt) == M64
+    return rs == 0x8000000000000000 and rt == M64
 
 
 # -- the lockstep --------------------------------------------------------------------------
@@ -222,9 +263,16 @@ class Lockstep:
         self.op = 0
         self.next: list[int] | None = None
         self.unserved: Counter = Counter()
+        self.alone_line = -1
+        self.undo: tuple[int, bytes] | None = None
 
     def serve(self, paddr: int, size: int) -> int | None:
         """MAME's value for the load now running: its rt on the next line."""
+        if self.alone_line >= 0 and paddr == VI_V_CURRENT:
+            # The core alone (after MAME ended): a stand-in VI half-line that steps by
+            # one each read, so the program's WaitScanline loops end. Not the VI's timing.
+            self.alone_line = (self.alone_line + 1) % 0x20E
+            return self.alone_line
         size_of = LOADS.get(self.op >> 26)
         rt = (self.op >> 16) & 31
         if size_of is None or rt == 0 or self.next is None:
@@ -269,6 +317,9 @@ class Lockstep:
                     stopped = "first divergence"
                     break
                 take(core, line)
+                if reason == SC_FAILS and self.undo is not None:
+                    offset, data = self.undo  # MAME did not store: neither does the core
+                    self.harness.ram[offset : offset + len(data)] = data
             compared += 1
             if line[0] == self.loop:
                 arrivals += 1
@@ -285,15 +336,45 @@ class Lockstep:
             self.op = int.from_bytes(self.harness.ram[address : address + 4], "big")
             before = mame
             previous_op = self.op
+            self.undo = None
+            if self.op >> 26 in (0x38, 0x3C):  # SC, SCD: keep the bytes they may store
+                size = 4 if self.op >> 26 == 0x38 else 8
+                base = core.gpr[(self.op >> 21) & 31] + ((self.op & 0xFFFF) ^ 0x8000) - 0x8000
+                offset = base & 0x7FFFFF & -size
+                self.undo = (offset, bytes(self.harness.ram[offset : offset + size]))
             try:
                 core.step()
             except NotImplementedError as error:
                 stopped = f"the core stopped at line {compared}: {error}"
                 break
             line = self.next
+        self.mame_ended = ""
+        self.alone = 0
         if line is None and not stopped:
             stopped = "the trace ended before the final loop"
+            if mame_dies_here(self.op, before):
+                # The rest of the program runs on the core alone, not compared: it must
+                # reach the final loop without stopping. Its verdicts on screen are krom's
+                # photos' to judge (era3-12).
+                self.mame_ended = MAME_DIV_END
+                reached, stopped = self._run_alone()
         return compared, divergences, reasons, reached, arrivals, stopped
+
+    def _run_alone(self, limit: int = 20_000_000) -> tuple[bool, str]:
+        core = self.core
+        self.next = None
+        self.alone_line = 0
+        while self.alone < limit:
+            if core.pc & M32 == self.loop:
+                return True, ""
+            address = core.pc & 0x1FFFFFFC
+            self.op = int.from_bytes(self.harness.ram[address : address + 4], "big")
+            try:
+                core.step()
+            except NotImplementedError as error:
+                return False, f"the core alone stopped: {error}"
+            self.alone += 1
+        return False, "the core alone did not reach the final loop"
 
 
 def main() -> int:
@@ -362,6 +443,8 @@ def main() -> int:
         )
         for (mnemonic, names), n in kinds.most_common(10):
             print(f"    unclassified: {mnemonic} {' '.join(names)} x {n}")
+    if run.mame_ended:
+        print(f"    {run.mame_ended}: {run.alone} instructions")
     status = "reached" if reached else f"NOT reached ({stopped})"
     print(
         f"lockstep: {compared} lines compared; {len(divergences)} divergences "

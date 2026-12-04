@@ -20,8 +20,13 @@ taken from tier-3 sources and are provisional (docs/decisions.md, decision 4; C5
 - **Division by zero** (U1, U3). The manual: "If the divisor is zero, the result is
   undefined" (DIV p.415). This core gives what nemu64-test ``div.rs`` expects (tier 3, not
   yet run here): DIV and DDIV: LO = -1 for a dividend >= 0, +1 for a negative one;
-  DIVU and DDIVU: LO = -1; HI = the dividend in all four. HYPOTHESIS until nemu64-test runs
-  (era3-12).
+  DIVU and DDIVU: LO = -1; HI = the dividend in all four. krom's CPUDIV, CPUDIVU, CPUDDIV
+  and CPUDDIVU programs check the same values and their PNGs (beside each program in
+  PeterLemon/N64, recorded in docs/validation.md as captures from hardware; tier 3) show
+  PASS for every divide-by-zero case, and for -2^31 / -1 (LO 0x80000000, HI 0) and
+  -2^63 / -1. HYPOTHESIS until nemu64-test runs here (era3-12): neither source's run was
+  seen by us. MAME 0.285 leaves HI and LO unchanged instead (OBSERVED, a detector's
+  difference: validation/compare_regs.py classifies it).
 - **Timing**: none here. MULT/DIV take 5/37 (DMULT/DDIV 8/69) PCycles (UM Table 3-12, p.76);
   their stalls are rung 5's rules (docs/handler-subset.md, "Timing"). The result is
   written to HI and LO at once.
