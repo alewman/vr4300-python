@@ -52,20 +52,36 @@ def sha256(text: str) -> str:
 
 
 def by_title(title: str) -> tuple[int, str, str, str]:
-    data = api({
-        "action": "query", "prop": "revisions", "titles": title, "redirects": "1",
-        "rvprop": "ids|timestamp|content", "rvslots": "main",
-    })
+    data = api(
+        {
+            "action": "query",
+            "prop": "revisions",
+            "titles": title,
+            "redirects": "1",
+            "rvprop": "ids|timestamp|content",
+            "rvslots": "main",
+        }
+    )
     page = data["query"]["pages"][0]
     revision = page["revisions"][0]
-    return revision["revid"], revision["timestamp"], page["title"], revision["slots"]["main"]["content"]
+    return (
+        revision["revid"],
+        revision["timestamp"],
+        page["title"],
+        revision["slots"]["main"]["content"],
+    )
 
 
 def by_revision(revid: int) -> str:
-    data = api({
-        "action": "query", "prop": "revisions", "revids": str(revid),
-        "rvprop": "content", "rvslots": "main",
-    })
+    data = api(
+        {
+            "action": "query",
+            "prop": "revisions",
+            "revids": str(revid),
+            "rvprop": "content",
+            "rvslots": "main",
+        }
+    )
     return data["query"]["pages"][0]["revisions"][0]["slots"]["main"]["content"]
 
 
@@ -108,8 +124,12 @@ def fetch(verify_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--verify", action="store_true", help="check what is present; fetch nothing")
-    parser.add_argument("--pin", action="store_true", help="re-pin every title to its newest revision")
+    parser.add_argument(
+        "--verify", action="store_true", help="check what is present; fetch nothing"
+    )
+    parser.add_argument(
+        "--pin", action="store_true", help="re-pin every title to its newest revision"
+    )
     args = parser.parse_args()
     if args.pin:
         return pin()

@@ -140,7 +140,9 @@ def fetch_repos(verify_only: bool, skip: set[str]) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--verify", action="store_true", help="check what is present; fetch nothing")
+    parser.add_argument(
+        "--verify", action="store_true", help="check what is present; fetch nothing"
+    )
     parser.add_argument("--no-repos", action="store_true", help="skip the git repositories")
     parser.add_argument(
         "--skip",
