@@ -140,12 +140,13 @@ entry to the final loop. MAME's FPU runs on its host's floats: a detector.
 | --- | --- | --- |
 | FCR31 after an FPU operation | leaves the Cause and Flag bits as they were (an inexact ADD.D, a compare against a NaN: FCR31 unchanged but C) | sets them: UM 7.2.4, Table 8-2; krom's FPUCompare pictures show 0x00010040 (V cause and flag) after C.LT.S against 0x7FBFFFFF, and the board's screens match them pixel for pixel |
 | a 32-bit result (S or W) | keeps fd's upper word | clears it: nemu64-test UpperBitsOf32BitOperationFull (decision 22); krom's programs store the low word (SWC1), so their pictures cannot tell |
+| NEG.fmt of -0 | gives -0 (CP1TIMINGNTSC negates f0 = 0 in a loop: MAME's f0 stays -0) | +0, the sign flipped: nemu64-test NEG.S/NEG.D rows (-0 -> 0) |
 
-Both classes are differences in state krom's PASS/FAIL programs do not print; in the first
+All three are differences in state krom's PASS/FAIL programs do not print; in the first
 the FPUCompare pictures side with the core. CP1TIMINGNTSC is classified with rung 5 on the
 board (instructions per VI line: the I-cache, the board's bus costs and the FPU latencies),
 as CPUTIMINGNTSC was at rung 1; in the lockstep it runs as a register program (its VI
-reads served from MAME).
+reads served from MAME): 128,025,001 lines, about 90 minutes live.
 
 ## What no judge decides
 

@@ -282,6 +282,12 @@ def classify(
         unchanged = (mame[fcr31] ^ before[fcr31]) & FCR31_STATUS == 0
         if unchanged and (core[fcr31] ^ mame[fcr31]) & ~FCR31_STATUS == 0:
             return MAME_NO_FCR31
+    if RUNG3 and primary == 0x11 and funct == 7 and (op >> 21) & 31 in (16, 17):  # NEG
+        fd, fs, wide = FPU + sa, FPU + (rd if before[SR] >> 26 & 1 else rd & 30), op >> 21 & 1
+        mask, sign = (M64, 1 << 63) if wide else (M32, 1 << 31)
+        if diff <= {fd, FPU + 32} and before[fs] & mask & ~sign == 0:
+            if core[fd] & mask == (before[fs] ^ sign) & mask and mame[fd] & mask == sign:
+                return MAME_NEG_ZERO
     if RUNG3 and primary == 0x11 and single_result(op):
         fd = FPU + sa
         rest = diff - {fd, FPU + 32}
@@ -387,6 +393,14 @@ MAME_NO_FCR31 = (
 MAME_UPPER_WORD = (
     "a 32-bit FPU result: MAME keeps fd's upper word, the core clears it (nemu64-test "
     "UpperBitsOf32BitOperationFull; decision 22)"
+)
+
+
+#: Rung 3 (OBSERVED, MAME 0.285): NEG of a zero gives -0 in MAME whatever the zero's sign
+#: (krom's CP1TIMINGNTSC negates f0 = 0 again and again: MAME's f0 stays -0); the core flips
+#: the sign, as nemu64-test NEG.S/NEG.D expect from hardware (-0 -> +0; TEST ROM).
+MAME_NEG_ZERO = (
+    "NEG of -0: MAME gives -0, the core +0 (the sign flipped, nemu64-test NEG.S/NEG.D rows)"
 )
 
 
