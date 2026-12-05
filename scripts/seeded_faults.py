@@ -10,9 +10,10 @@ handler lint's own seeded faults are in tests/test_handler_subset.py.
     python scripts/seeded_faults.py            # all faults
     python scripts/seeded_faults.py --list
 
-Rung 1: ``--lockstep ROM...`` runs each rung-1 fault (the ones after ``RUNG1``) through
-validation/compare_regs.py instead, replaying each ROM's recording
-(``tests/mame_traces/regs/<ROM>.zst``); a fault is caught when any replay fails.
+Rung 1: ``--lockstep ROM...`` runs each rung-1 and rung-2 fault (the ones after ``RUNG1``)
+through validation/compare_regs.py instead, replaying each ROM's recording
+(``tests/mame_traces/regs/<ROM>.zst``, or ``regs-rung2/`` for the CP0 and Exceptions
+programs); a fault is caught when any replay fails.
 
     python scripts/seeded_faults.py --lockstep CPUADD CPUDADDU LL_LLD_SC_SCD --python pypy3
 """
@@ -62,7 +63,12 @@ FAULTS = [
         "state.delay_target, 0",
         "a snapshot field not restored",
     ),
-    ("cpu.py", "        self.gpr[0] = 0  #", "        pass  #", "r0 hardwired to zero"),
+    (
+        "cpu.py",
+        "            gpr[0] = 0  # r0 is",
+        "            pass  # r0 is",
+        "r0 hardwired to zero",
+    ),
     (
         "cpu.py",
         "block_read(paddr, 2, LOAD)",
@@ -75,9 +81,9 @@ FAULTS = [
     # rung 1 (era3-05): the four the brief names, and a few more (from index RUNG1)
     (
         "cpu.py",
-        "        elif target >= 0:\n            self.pc = target\n",
-        "        elif self.delay_target >= 0:\n            self.pc = self.delay_target\n"
-        "            self.delay_target = -1\n",
+        "            elif target >= 0:\n                self.pc = target\n",
+        "            elif self.delay_target >= 0:\n                self.pc = self.delay_target\n"
+        "                self.delay_target = -1\n",
         "a taken branch's delay slot skipped",
     ),
     (
@@ -117,10 +123,96 @@ FAULTS = [
         "return (pc + (sext16(op) << 2)) & M64",
         "branch target from the branch, not its slot",
     ),
+    # rung 2 (era3-26): the six the brief names, then more (from index RUNG2)
+    (
+        "cp0.py",
+        "                cp0[EPC] = (pc - 4) & M64\n                cause |= BD\n",
+        "                cp0[EPC] = (pc - 4) & M64\n",
+        "Cause.BD not set in a delay slot",
+    ),
+    (
+        "cpu.py",
+        "status & 7 == STATUS_IE:",
+        "status & 5 == STATUS_IE:",
+        "EXL not blocking interrupts",
+    ),
+    (
+        "cpu.py",
+        "31 if random == cp0[CP0_WIRED] else",
+        "31 if random == 0 else",
+        "Random not skipping the Wired entries",
+    ),
+    (
+        "cp0.py",
+        "offset = XREFILL if wide else REFILL",
+        "offset = GENERAL",
+        "a TLB refill taken at the general vector",
+    ),
+    (
+        "cpu.py",
+        "            gpr[rt] = kept\n",
+        "            pass\n",
+        "an address-error load writing rt",
+    ),
+    (
+        "cp0.py",
+        "cp0[CAUSE] &= ~IP7  # UM 6.3.4",
+        "pass  # UM 6.3.4",
+        "a Compare write not clearing IP7",
+    ),
+    (
+        "cp0.py",
+        "        if status & EXL:\n",
+        "        if False:\n",
+        "EPC overwritten by an exception taken with EXL set",
+    ),
+    (
+        "cp0.py",
+        "& ~(0x3000007C | BD) & M32",
+        "& ~(0x0000007C | BD) & M32",
+        "Cause.CE kept on an exception other than CpU",
+    ),
+    (
+        "cp0.py",
+        "if tlb[base + 4] or (tlb[base + 1] & 0xFF) == asid:",
+        "if (tlb[base + 1] & 0xFF) == asid:",
+        "the global bit ignored",
+    ),
+    (
+        "cp0.py",
+        "offset = XREFILL if wide else REFILL",
+        "offset = REFILL",
+        "the XTLB refill vector never used",
+    ),
+    (
+        "_system.py",
+        "self._cp0_write((op >> 11) & 31, self.gpr[(op >> 16) & 31])\n\n    def _op_dmtc0",
+        "self._cp0_write((op >> 11) & 31, sext32(self.gpr[(op >> 16) & 31]))\n\n    def _op_dmtc0",
+        "MTC0 moving only 32 bits",
+    ),
+    (
+        "cp0.py",
+        "self.cp0[CAUSE] = (cause & ~IP_PINS) | ((level & 0x1F) << 10)",
+        "self.cp0[CAUSE] = (cause & ~IP_PINS) | ((level & 0x1F) << 11)",
+        "Int0 shown in IP3, not IP2",
+    ),
+    (
+        "cp0.py",
+        "        self._bad_address(vaddr)\n\n    def _bad_address",
+        "        self.cp0[BADVADDR] = vaddr\n\n    def _bad_address",
+        "an address error leaving Context as it was",
+    ),
+    (
+        "cp0.py",
+        "            cp0[ERROREPC] = (pc - 4) & M64 if in_slot else pc",
+        "            cp0[ERROREPC] = pc",
+        "NMI in a delay slot: ErrorEPC not the branch",
+    ),
 ]
 
-#: The first rung-1 fault.
+#: The first rung-1 fault, the first rung-2 fault.
 RUNG1 = 16
+RUNG2 = 24
 
 
 def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
@@ -149,11 +241,17 @@ def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | Non
 
 
 def _replay(stem: str, python: str, env: dict) -> bool:
-    """True when the lockstep over ``stem``'s recording fails under the mutant."""
-    rom = next((ROOT / "reference" / "src" / "krom-n64" / "CPUTest").rglob(f"{stem}.N64"))
-    record = ROOT / "tests" / "mame_traces" / "regs" / f"{stem}.zst"
+    """True when the lockstep over ``stem``'s recording fails under the mutant (rung 2's
+    programs, in CP0/ and Exceptions/, replay with ``--rung2``)."""
+    tests = ROOT / "reference" / "src" / "krom-n64" / "CPUTest"
+    rom = next(p for p in tests.rglob(f"{stem}.*") if p.suffix in (".N64", ".n64"))
+    rung2 = rom.relative_to(tests).parts[0] != "CPU"
+    record = ROOT / "tests" / "mame_traces" / ("regs-rung2" if rung2 else "regs") / f"{stem}.zst"
     # --resync: classified differences from MAME pass; an unclassified one fails the run.
     command = [python, str(ROOT / "validation" / "compare_regs.py"), str(rom), "--resync"]
+    if rung2:
+        command.append("--rung2")
+        command += ["--iterations", "1"] if stem == "COP0Register" else []
     result = subprocess.run(
         [*command, "--trace", str(record)], env=env, capture_output=True, text=True, check=False
     )

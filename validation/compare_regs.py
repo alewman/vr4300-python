@@ -56,6 +56,41 @@ from vr4300_python.disasm import disassemble  # noqa: E402
 NAMES = ["pc", *(f"r{n}" for n in range(1, 32)), "hi", "lo", "SR", "LLAddr", "EPC"]
 WIDTH = len(NAMES)
 HI, LO, SR, LLADDR, EPC = 32, 33, 34, 35, 36
+#: --rung2: MAME's other CP0 symbols (scripts/mame_trace.py --cp0x), after EPC.
+NAMES_RUNG2 = ["Cause", "BadVAddr", "EntryHi", "Index", "PageMask", "EntryLo0", "EntryLo1",
+               "Wired", "Compare", "Count", "Random"]  # fmt: skip
+CAUSE, BADVADDR, ENTRYHI, INDEX, PAGEMASK, ENTRYLO0, ENTRYLO1 = range(37, 44)
+WIRED, COMPARE, COUNT, RANDOM = range(44, 48)
+#: The CP0 register numbers of the --rung2 fields.
+CP0_OF = {CAUSE: 13, BADVADDR: 8, ENTRYHI: 10, INDEX: 0, PAGEMASK: 5, ENTRYLO0: 2,
+          ENTRYLO1: 3, WIRED: 6, COMPARE: 11, COUNT: 9, RANDOM: 1}  # fmt: skip
+#: Compared fields: Count and Random are inputs, not compared (rung 2, below).
+COMPARED = WIDTH
+RUNG2 = False
+
+
+def use_rung2() -> None:
+    """Rung 2's lockstep (docs/validation.md, "Rung 2 results"): the 11 more CP0 fields.
+
+    Count is an input: MAME 0.285 charges its own cycles (about one an instruction; Count
+    is its cycles / 2, OBSERVED), not the hardware's, so before every instruction the
+    core's Count is brought to MAME's through the core's own timer (``_tick_count``: IP7
+    is set by the core when Count reaches Compare). Random is not compared (MAME 0.285
+    shows 0 throughout, OBSERVED: it does not keep Random in its state), and an MFC0 of
+    Random is served from MAME, counted. The interrupt pins (Cause IP6-IP2) are the
+    board's: the core's are set from MAME's line before every instruction, as a board
+    drives them (``set_interrupt_pins``). CP0 registers MAME has no symbol for (Context,
+    XContext, ErrorEPC, Config, the Watch and Tag registers, PErr, CacheErr) are taken
+    from MAME at their first MFC0/DMFC0 (the handover; MAME's reset leaves its own values
+    in them), then compared through the GPR they are read into."""
+    global NAMES, WIDTH, COMPARED, RUNG2
+    if not RUNG2:
+        NAMES = NAMES + NAMES_RUNG2
+        WIDTH = len(NAMES)
+        COMPARED = COUNT
+        RUNG2 = True
+
+
 #: Loads whose rt shows the loaded value on the next line: primary opcode -> bytes.
 #: VI_V_CURRENT (n64brew: Video Interface, tier 3): the half-line the krom programs poll.
 VI_V_CURRENT = 0x04400010
@@ -113,7 +148,10 @@ def replay(path: Path):
     process.wait()
 
 
-def live(rom: Path, workdir: Path, frames: int, seconds: int):
+def live(
+    rom: Path, workdir: Path, frames: int, seconds: int, rung2: bool = False,
+    launcher: bool = False,
+):  # fmt: skip
     """Run MAME now and read its trace through a FIFO (nothing of it is written to disk)."""
     workdir.mkdir(parents=True, exist_ok=True)
     fifo = workdir / "T.trace"
@@ -125,6 +163,7 @@ def live(rom: Path, workdir: Path, frames: int, seconds: int):
             "python3", "-I", str(ROOT / "scripts" / "mame_trace.py"), str(rom), "--cp0",
             "--regs-to-trace", "--frames", str(frames), "--seconds", str(seconds), "--max-mb",
             "100000", "--out", str(workdir),
+            *(["--cp0x"] if rung2 else []), *(["--launcher"] if launcher else []),
         ],
         start_new_session=True,
         stdout=subprocess.DEVNULL,
@@ -152,7 +191,7 @@ def classify(
     between MAME and the core; None otherwise. ``before`` is the state both started from,
     ``mame`` and ``core`` the states after. ``linked``: an LL or LLD ran since the last
     ERET (the only case in which the core's SC may succeed where MAME's fails)."""
-    diff = {i for i in range(WIDTH) if mame[i] != core[i]}
+    diff = {i for i in range(COMPARED) if mame[i] != core[i]}
     primary, funct = op >> 26, op & 63
     rs, rt, rd, sa = (op >> 21) & 31, (op >> 16) & 31, (op >> 11) & 31, (op >> 6) & 31
     if primary == 0 and funct in (3, 7) and diff == {rd}:  # SRA, SRAV
@@ -190,6 +229,16 @@ def classify(
         vaddr = (before[rs] + ((op & 0xFFFF) ^ 0x8000) - 0x8000) & M32
         if mame[LLADDR] == vaddr and core[LLADDR] == (vaddr & 0x1FFFFFFF) >> 4:
             return SC_LLADDR
+    if RUNG2 and diff == {CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0x30000000 == 0:
+        if core[CAUSE] & 0x30000000 == 0 and (mame[CAUSE] >> 2) & 31 != 11:
+            return CAUSE_CE
+    if RUNG2 and diff <= {0, CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0x30000000 == 0:
+        refill = (core[CAUSE] >> 2) & 31 in (2, 3) and before[SR] & 0x82 == 0x80
+        if refill and (core[0], mame[0]) == (0xFFFFFFFF80000080, 0xFFFFFFFF80000000):
+            return XTLB_VECTOR
+    if RUNG2 and diff == {CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0xB0000000 == 0:
+        if before[SR] & 2 and core[CAUSE] >> 31 == before[CAUSE] >> 31 != mame[CAUSE] >> 31:
+            return BD_KEPT
     sc = primary in (0x38, 0x3C)
     if sc and linked and diff == {rt} and (mame[rt], core[rt]) == (0, 1):  # SC, SCD
         return SC_FAILS
@@ -207,6 +256,32 @@ SC_LLADDR = (
 SC_FAILS = (
     "SC/SCD after LL: MAME's fails (rt 0, nothing stored), the core's succeeds as krom's "
     "LL_LLD_SC_SCD PNG shows (rt 1); the core's store is undone so memory follows MAME's"
+)
+
+
+#: Rung 2 (OBSERVED, MAME 0.285): MAME leaves Cause.CE as it was on an exception other than
+#: Coprocessor Unusable; the core clears it, as krom's Syscall, Trap, TLB and Unaligned
+#: pictures show (CE 3 before, 0 during: TEST ROM) and nemu64-test's address-error
+#: expectations (Cause 0x10 with CE preset to 2).
+CAUSE_CE = (
+    "Cause.CE on an exception other than Coprocessor Unusable: MAME keeps the old CE, the "
+    "core clears it (krom's exception pictures, nemu64-test address_error_exception)"
+)
+
+
+#: Rung 2 (OBSERVED, MAME 0.285): a TLB miss with Status.KX set (krom's launcher state) goes
+#: to MAME's 32-bit refill vector 0x80000000; the core's goes to the XTLB refill vector
+#: 0x80000080 (UM 6.4.8, Table 6-3; krom's TLB pictures: Handler PC 0x80000080).
+XTLB_VECTOR = (
+    "TLB miss with KX set: MAME takes the 32-bit refill vector (+0x000), the core the XTLB "
+    "refill vector (+0x080) as UM Table 6-3 and krom's TLB pictures say"
+)
+#: Rung 2 (OBSERVED, MAME 0.285): an exception taken with EXL already set clears MAME's
+#: Cause.BD; the core keeps BD with EPC (UM Figure 6-14; krom's TLBReadMissNestedDelay
+#: picture: Cause 0x80000008 in the nested handler).
+BD_KEPT = (
+    "an exception with EXL set: MAME clears Cause.BD, the core keeps it with EPC (UM Figure "
+    "6-14, krom's ExceptionTLBReadMissNestedDelay picture)"
 )
 
 
@@ -234,10 +309,16 @@ def mame_dies_here(op: int, before: list[int] | None) -> bool:
 
 def core_values(core: VR4300) -> list[int]:
     cp0 = core.cp0
-    return [
+    values = [
         core.pc, *core.gpr[1:], core.hi, core.lo,
         cp0[12] & M32, cp0[17] & M32, cp0[14],
     ]  # fmt: skip
+    if RUNG2:
+        # BadVAddr and EntryHi as MAME prints them, bits 31-0 (OBSERVED: its 64-bit CP0
+        # registers print as 32-bit values, as EPC does); Count and Random not compared
+        values += [cp0[13], sext32(cp0[8]), sext32(cp0[10])]
+        values += [cp0[0], cp0[5], cp0[2], cp0[3], cp0[6], cp0[11], cp0[9], cp0[1]]
+    return values
 
 
 def mame_values(line: list[int]) -> list[int]:
@@ -246,6 +327,9 @@ def mame_values(line: list[int]) -> list[int]:
     values = line[:]
     values[0] = sext32(line[0])
     values[EPC] = sext32(line[EPC])
+    if RUNG2:
+        values[BADVADDR] = sext32(line[BADVADDR])
+        values[ENTRYHI] = sext32(line[ENTRYHI])
     return values
 
 
@@ -256,6 +340,10 @@ def take(core: VR4300, line: list[int]) -> None:
     core.hi, core.lo = line[HI], line[LO]
     core.cp0[12], core.cp0[17], core.cp0[14] = line[SR], line[LLADDR], sext32(line[EPC])
     core.delay_target = -1
+    if RUNG2:
+        for field, number in CP0_OF.items():
+            core.cp0[number] = line[field]
+        core.cp0[8], core.cp0[10] = sext32(line[BADVADDR]), sext32(line[ENTRYHI])
 
 
 class Lockstep:
@@ -271,6 +359,10 @@ class Lockstep:
         self.unserved: Counter = Counter()
         self.alone_line = -1
         self.undo: tuple[int, bytes] | None = None
+        self.adopted: set[int] = set()  # CP0 registers taken from MAME at their first read
+        self.inputs: Counter = Counter()  # rung 2's inputs from MAME, by kind
+        if RUNG2:
+            self.core._tick_count = lambda ticks: None  # Count follows MAME (use_rung2)
 
     def serve(self, paddr: int, size: int) -> int | None:
         """MAME's value for the load now running: its rt on the next line."""
@@ -306,8 +398,10 @@ class Lockstep:
                 recorder.add(line)
             mame = mame_values(line)
             ours = core_values(core)
-            if ours != mame:
-                diffs = [(NAMES[i], ours[i], mame[i]) for i in range(WIDTH) if ours[i] != mame[i]]
+            if ours[:COMPARED] != mame[:COMPARED]:
+                diffs = [
+                    (NAMES[i], ours[i], mame[i]) for i in range(COMPARED) if ours[i] != mame[i]
+                ]
                 reason = classify(previous_op, before, mame, ours, linked) if before else None
                 divergences.append((compared, line[0], previous_op, diffs, reason))
                 reasons[reason or "UNCLASSIFIED"] += 1
@@ -353,11 +447,15 @@ class Lockstep:
                 base = core.gpr[(self.op >> 21) & 31] + ((self.op & 0xFFFF) ^ 0x8000) - 0x8000
                 offset = base & 0x7FFFFF & -size
                 self.undo = (offset, bytes(self.harness.ram[offset : offset + size]))
+            if RUNG2:
+                self._rung2_inputs(line)
             try:
                 core.step()
             except NotImplementedError as error:
                 stopped = f"the core stopped at line {compared}: {error}"
                 break
+            if RUNG2 and self.next is not None:
+                self._rung2_reads()
             line = self.next
         self.mame_ended = ""
         self.alone = 0
@@ -370,6 +468,38 @@ class Lockstep:
                 self.mame_ended = MAME_DIV_END
                 reached, stopped = self._run_alone()
         return compared, divergences, reasons, reached, arrivals, stopped
+
+    #: CP0 registers MAME 0.285 has no symbol for (use_rung2).
+    UNSEEN = (4, 16, 18, 19, 20, 26, 27, 28, 29, 30)
+
+    def _rung2_inputs(self, line: list[int]) -> None:
+        """Before an instruction: Count to MAME's (through the core's timer) and the pins."""
+        core = self.core
+        delta = (line[COUNT] - core.cp0[9]) & M32
+        if delta:
+            VR4300._tick_count(core, delta)
+        core.set_interrupt_pins((line[CAUSE] >> 10) & 0x1F)
+
+    def _rung2_reads(self) -> None:
+        """After an MFC0/DMFC0: Random served from MAME; an unseen register adopted."""
+        op = self.op
+        if op >> 21 not in (0x200, 0x201):  # MFC0, DMFC0
+            return
+        core, rt, rd = self.core, (op >> 16) & 31, (op >> 11) & 31
+        if rt == 0:
+            return
+        theirs = self.next[rt]
+        if rd == 1:
+            core.gpr[rt] = theirs
+            self.inputs["MFC0 Random served from MAME"] += 1
+        elif rd in self.UNSEEN and rd not in self.adopted:
+            self.adopted.add(rd)
+            if core.gpr[rt] != theirs:
+                core.cp0[rd] = theirs if op >> 21 == 0x201 else theirs & M32
+                if rd in (4, 20, 30):  # 64-bit registers read by MFC0: keep the extension
+                    core.cp0[rd] = theirs
+                core.gpr[rt] = theirs
+                self.inputs[f"CP0 register {rd} taken from MAME at its first read"] += 1
 
     def _run_alone(self, limit: int = 20_000_000) -> tuple[bool, str]:
         core = self.core
@@ -403,11 +533,19 @@ def main() -> int:
         "--iterations", type=int, default=0, help="whole loop iterations compared (0: to its start)"
     )
     parser.add_argument("--resync", action="store_true", help="take MAME's state and go on")
+    parser.add_argument(
+        "--rung2", action="store_true", help="compare MAME's other CP0 fields (use_rung2)"
+    )
+    parser.add_argument(
+        "--launcher", action="store_true", help="--live: MAME gets krom's launcher state"
+    )
     parser.add_argument("--show", type=int, default=5, help="divergences to print")
     parser.add_argument("--limit", type=int, help="stop after this many lines")
     args = parser.parse_args()
     if sum((args.live, args.trace is not None, args.mame_log is not None)) != 1:
         parser.error("give one of --live, --trace, --mame-log")
+    if args.rung2:
+        use_rung2()
     data, entry = read_rom(args.rom)
     loop = args.loop
     if loop is None:
@@ -419,7 +557,7 @@ def main() -> int:
         if not os.environ.get("MAME_ROMPATH"):
             raise SystemExit("set MAME_ROMPATH to the folder holding MAME's n64.zip")
         work = args.work or ROOT / "tests" / "mame_traces" / f"live-{args.rom.stem}-{os.getpid()}"
-        lines = live(args.rom, work, args.frames, args.seconds)
+        lines = live(args.rom, work, args.frames, args.seconds, args.rung2, args.launcher)
     elif args.mame_log:
         lines = parse_mame(args.mame_log.open(encoding="latin-1"))
     else:
@@ -443,6 +581,8 @@ def main() -> int:
     print(f"outside RDRAM: reads {reads or 'none'}; writes {writes or 'none'}")
     for reason, n in run.unserved.items():
         print(f"    unserved: {n} x {reason}")
+    for kind, n in run.inputs.items():
+        print(f"    input: {n} x {kind}")
     unclassified = reasons.pop("UNCLASSIFIED", 0)
     for reason, n in reasons.most_common():
         print(f"    classified x {n}: {reason}")

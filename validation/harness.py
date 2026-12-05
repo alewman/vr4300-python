@@ -149,6 +149,20 @@ def final_loop(rom: bytes, entry: int) -> list[int]:
         jumps = [w for w in body if w >> 26 in (2, 3) or (w >> 26 == 0 and w & 0x3E == 0x08)]
         if not jumps:
             found.append(target)
+    if not found:
+        # krom's COP0Register redraws its whole screen inside its loop (longer than 0x200
+        # bytes, with jumps in its body): the longest backward ``j`` with a ``nop`` slot
+        best = (0, None)
+        for offset in range(0x1000, min(len(rom), 0x1000 + IPL3_COPY) - 4, 4):
+            word = int.from_bytes(rom[offset : offset + 4], "big")
+            if word >> 26 != 2 or int.from_bytes(rom[offset + 4 : offset + 8], "big") != 0:
+                continue
+            address = base + offset - 0x1000
+            target = (address & 0xF0000000) | ((word & 0x03FFFFFF) << 2)
+            if address - 0x10000 <= target <= address and address - target > best[0]:
+                best = (address - target, target)
+        if best[1] is not None:
+            found.append(best[1])
     return found
 
 

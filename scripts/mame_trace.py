@@ -52,6 +52,13 @@ CP0_FIELDS = "SR,LLAddr,EPC"
 #: --cp0x (rung 2): the other CP0 registers MAME 0.285 names (Context, XContext, ErrorEPC,
 #: Config, WatchLo/Hi and TagLo/Hi have no symbol there), after CP0_FIELDS.
 CP0X_FIELDS = "Cause,BadVAddr,EntryHi,Index,PageMask,EntryLo0,EntryLo1,Wired,Compare,Count,Random"
+#: --launcher: the CP0 state krom's CP0 and Exceptions pictures show at the cartridge's entry
+#: (their "before" column, TEST ROM: the author's launcher left it; n64-python's
+#: validation/run_krom.py applies the same on the board), set at the entry breakpoint
+#: before the trace starts. Context and ErrorEPC have no MAME symbol and are not set.
+LAUNCHER = "SR=241000E0;Cause=B000007C;EPC=FFFFFFFFFFFFFFFF;BadVAddr=FFFFFFFFFFFFFFFF;" + (
+    "EntryHi=C00000FFDEF5E0AB"
+)
 
 
 def lua_script(
@@ -63,6 +70,7 @@ def lua_script(
     cp0: bool = False,
     to_trace: bool = False,
     cp0x: bool = False,
+    launcher: bool = False,
 ) -> str:
     # The RSP's symbols are R1-R31 (and V0-V31, 128 bits wide, not printable here).
     rsp = ",".join(f"R{n}" for n in range(1, 32))
@@ -91,7 +99,8 @@ def lua_script(
         # Start at the cartridge's entry point, after IPL1-3: the boot code before it
         # is Nintendo's (the PIF ROM, and the IPL3 most cartridges carry) and is
         # neither traced nor read.
-        start = [f"dbg:command('bpset {entry:X},1,{{{trace};go}}')"]
+        setup = f"{LAUNCHER};" if launcher else ""
+        start = [f"dbg:command('bpset {entry:X},1,{{{setup}{trace};go}}')"]
     return (
         "\n".join(
             [
@@ -137,6 +146,9 @@ def main() -> int:
         "--cp0x", action="store_true", help=f"with --cp0, also add {CP0X_FIELDS} (rung 2)"
     )
     parser.add_argument(
+        "--launcher", action="store_true", help="set krom's launcher CP0 state at the entry"
+    )
+    parser.add_argument(
         "--regs-to-trace",
         action="store_true",
         help="write the register lines into T.trace (which may be a FIFO), not error.log",
@@ -180,6 +192,7 @@ def main() -> int:
             args.cp0,
             args.regs_to_trace,
             args.cp0x,
+            args.launcher,
         ),
         encoding="utf-8",
     )

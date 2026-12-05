@@ -309,7 +309,9 @@ class CP0:
         cause = cp0[CAUSE] & ~(0x3000007C | BD) & M32
         offset = GENERAL
         if status & EXL:
-            cause |= cp0[CAUSE] & BD  # BD kept with EPC (HYPOTHESIS from the flowchart)
+            # BD kept with EPC (UM Figure 6-14; TEST ROM: krom's TLBReadMissNestedDelay
+            # shows Cause 0x80000008 in the nested handler; MAME 0.285 clears it)
+            cause |= cp0[CAUSE] & BD
         else:
             if in_slot:
                 cp0[EPC] = (pc - 4) & M64
