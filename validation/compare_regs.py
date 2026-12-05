@@ -526,6 +526,9 @@ class Lockstep:
         for the entry itself. The core's own logic (IP7 at Compare, the masks, the entry)
         then decides whether it takes it (counted as an input)."""
         core, nxt = self.core, self.next
+        # the pins after the instruction, as MAME's board drives them (an MI register
+        # write changes Int0 within the instruction that makes it)
+        core.set_interrupt_pins((nxt[CAUSE] >> 10) & 0x1F)
         if nxt[CAUSE] & 0x8000 and not core.cp0[13] & 0x8000:
             # IP7 rises on MAME's next line: its Count there is the timer's (as above)
             self._rung2_inputs(nxt)

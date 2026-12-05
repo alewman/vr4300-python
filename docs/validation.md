@@ -39,7 +39,7 @@ are tier 3: they say "on hardware"; we did not see the runs.
 | --- | --- | --- |
 | 0 | decode table generated from UM Figure 16-1; registers; a bus interface; a pure-functional harness | every encoding of the figure decodes to its row; reserved rows raise RI or are phi as the figure says |
 | 1 | integer ISA, 32- and 64-bit, delay slots, likely branches, LL/SC, unaligned loads, the N64 deviations | Dillon's 26 ROMs pass; krom CPUTest/CPU all match their photos (through the board or a minimal frame-buffer reader); MAME register lockstep over krom's ADD..XOR runs from the entry point |
-| 2 | CP0, exceptions, interrupts, TLB | krom CP0 and Exceptions; nemu64-test `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` |
+| 2 | CP0, exceptions, interrupts, TLB | krom CP0 and Exceptions (era3-26: board and MAME lockstep, "Rung 2 results"); nemu64-test `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` (era3-28: its libdragon IPL3 needs `SWC1`, rung 3) |
 | 3 | CP1 | nemu64-test `cop1` (88); krom CP1 |
 | 4 | caches and the write buffer, CACHE ops | N64-Cache-Emulation-Tests; nemu64-test `cache` (53) |
 | 5 | timing: interlocks, multiply/divide, FPU latency, exceptions' cost, cache-miss costs with a fixed-latency bus | nemu64-test `timing` (18) and the `cycle`/`timing` feature builds; UM chapter 4 figures reproduced |
@@ -75,6 +75,40 @@ What the lockstep cannot see: the N64 deviations (SRA/SRAV from 64 bits, MULT/DI
 35-bit second operand) are not exercised by krom's programs, which load sign-extended
 words; the unit tests carry them (n64brew, nemu64-test vectors). Timing is not compared
 (MAME charges one cycle per instruction), nor the caches (rung 4).
+
+## Rung 2 results
+
+Two judges, both over krom's CPUTest/CP0 (2 programs) and CPUTest/Exceptions (17):
+
+**Through n64-python's board** (a detached worktree of n64-python `65f65be`, branch
+`krom-cp0`, with this core on `PYTHONPATH`; `validation/run_krom.py --folder CP0` or `--folder Exceptions`
+there): the cartridge's own 6102 IPL3 on this core, then the program, its verdicts read
+from the frame buffer and compared with krom's pictures (the PASS/FAIL words in order;
+COP0Register by where the words sit, its lines carry live register values). These
+programs judge CP0 values "before" anything happens, and their pictures show the state
+the author's launcher left at the entry (Status 0x241000E0 with SR set, Cause 0xB000007C,
+EPC/ErrorEPC/BadVAddr all ones, Context 0x007FFFF0, EntryHi 0xDEF5E0AB): the runner
+applies that state at the entry point (decision 14), a test-harness input named as such.
+The board branch also wires the MI's line to Int0 and gives the functional IPL1 its
+Config write (0x0006E463, DOC: n64brew Initial Program Load; found by COP0Register).
+
+**MAME 0.285 register lockstep** (`validation/run_cputest.py --folder CP0` or `--folder Exceptions`,
+`compare_regs.py --rung2`): as rung 1, plus Cause, BadVAddr, EntryHi, Index, PageMask,
+EntryLo0/1, Wired and Compare compared before every instruction; MAME given the same
+launcher state at its entry breakpoint (`mame_trace.py --launcher`). Inputs from MAME,
+counted: Count (MAME's cycles, not the hardware's; the core's own timer sets IP7 from
+MAME's Count), the interrupt pins (Cause IP6-2, the board's), MFC0 of Random (MAME keeps
+none), and the CP0 registers MAME has no symbol for, taken at their first read.
+
+| Class | MAME 0.285 (OBSERVED) | The core, and why |
+| --- | --- | --- |
+| Cause.CE on an exception other than Coprocessor Unusable | keeps the old CE (3, the launcher's) | clears it: krom's pictures (CE 3 before, 0 during), nemu64-test address_error_exception |
+| TLB miss with Status.KX set | the 32-bit refill vector, 0x80000000 | the XTLB refill vector, 0x80000080: UM Table 6-3, krom's TLB pictures (Handler PC 0x80000080) |
+| an exception taken with EXL set | clears Cause.BD | keeps BD with EPC: UM Figure 6-14, krom's TLBReadMissNestedDelay (Cause 0x80000008 nested) |
+| a misaligned LW/LH/LD/SW/SH/SD | no exception; reads the aligned word | Address Error (AdEL/AdES): UM 6.4.7, krom's ExceptionUnaligned pictures (EPC, Cause 0x10, BadVAddr, Context 0x00400000) |
+
+As at rung 1, every class is one where a tier-3 source sides with the core; none is a
+hardware run we saw. Counts per ROM are in [status.md](status.md).
 
 ## What no judge decides
 

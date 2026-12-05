@@ -20,7 +20,12 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 1 unit tests | UM chapter 16 (tier 2); n64brew and nemu64-test vectors (tier 3) | `tests/test_integer.py`, `tests/test_bits.py`: sign extension, SRA/SRAV, MULT/MULTU/DIV inputs, divide by zero and overflow, delay slots, likely branches, links, unaligned loads and stores, LL/SC/ERET, CP0 moves | 2026-12-04 |
 | 1 gate | seeded one-line faults | **24 / 24** caught by the suite (16 of rung 0, 8 of rung 1); through the lockstep replays alone, 4 / 8 rung-1 faults (below) | 2026-12-04 |
 | 1 board side | Dillon's 26 ROMs and krom's 45 CPUTest/CPU programs through n64-python M1 (its `7e54535`, this core at `03e5131`): the functional IPL1-2, the cartridge's own 6102 IPL3 on this core, then the test (tier 3) | **Dillon 26 / 26 PASS** (r30 = -1); **krom 44 / 45** show only PASS, **44 / 44** with a picture match its verdict text (41 pixel-identical); CPUTIMINGNTSC classified (instructions per VI line: needs the I-cache, rung 4, and the board's bus costs, M6). nemu64-test built (SHA-256 `f76f8bae...`, n64-python docs/validation.md) but not run: its libdragon IPL3 stops at `SWC1` (rung 3) | 2026-12-04 |
-| 2-6 | not started | | |
+| 2 board side | krom's CPUTest/CP0 (2) and CPUTest/Exceptions (17) through n64-python's board (worktree of `65f65be`, branch `krom-cp0`; the launcher state at the entry, validation.md "Rung 2 results"), verdicts from the frame buffer against krom's pictures (tier 3) | **CP0 2 / 2**, **Exceptions 15 / 17** show only PASS and match their picture's verdict text (core `88b79a8`, board branch `krom-cp0` `1262b97`); classified: ExceptionCompareDisabled's "No clear" row (Count delta 0x101 where the picture shows 0x45 in a 0-0x100 range: every fetch is an uncached SysAD read until the I-cache, rung 4, and the board's bus costs, M6) and ExceptionVIIntrDisabled (the board's VI raises its interrupt only when V_CURRENT is read: M3's; the core runs the same program in lockstep with MAME's pins with 0 divergences). Rung 1 on the same board: Dillon 26 / 26, krom CPU 44 / 45 (unchanged) | 2026-12-04 |
+| 2 core side | MAME 0.285 register lockstep (tier 5) over the same 19 programs from the cartridge entry to the final loop (`run_cputest.py --folder CP0` and `--folder Exceptions`, each `-- --resync`; compare_regs.py `--rung2`) | **18 / 19 pass to their final loop at `88b79a8`** (128,968,498 lines; 0 unclassified divergences; 23 classified in six classes where krom's pictures side with the core: validation.md "Rung 2 results"); ExceptionCompareDisabled (about 134 M lines: four waits of 2^24 Counts) recording at the time of writing (below) | 2026-12-04 |
+| 2 unit tests | UM chapters 5-6 (tier 2); nemu64-test and krom expectations (tier 3) | `tests/test_cp0.py`: 43 tests (registers' masks and side effects, exception entry, interrupts, NMI, soft reset, the TLB, the 32- and 64-bit segments, Watch); `test_handler_subset.py` 405 (124 handlers) | 2026-12-04 |
+| 2 gate | seeded one-line faults | **38 / 38** by the suite (24 of rungs 0-1, 14 of rung 2: the six the brief names, BD in a delay slot, EXL and interrupts, Random and Wired, a refill at the general vector, the address-error load writing rt, Compare's write and IP7, and eight more); 37 / 38 in the full run at `375427a`, the NMI-in-a-delay-slot fault caught after its test was added (checked alone at `985fd73`). Through five short rung-2 replays, 4 / 14 (below) | 2026-12-04 |
+| 2 nemu64-test | `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` | **not run here**: its libdragon IPL3 needs `SWC1` (rung 3); era3-28's | |
+| 3-6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
 hardware. The decode's authority is the manual (tier 2); where the manual leaves a cell's
@@ -32,11 +37,13 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 1744 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 1744 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 1816 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 1816 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
-nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 24 / 24 caught (about 25 min)
+nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 38 / 38 caught (about 40 min on a loaded machine)
 nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
+nice python3 validation/run_cputest.py --folder Exceptions -- --resync       # rung 2 replay: 17 / 17
+nice python3 validation/run_cputest.py --folder CP0 -- --resync              # rung 2 replay: 2 / 2
 ruff check src tests scripts && ruff format --check src tests scripts
 ```
 
@@ -133,23 +140,82 @@ each with its page), the CP0 moves (MFC0, DMFC0, MTC0, DMTC0) on a plain registe
 and ERET (`_system.py`), the division helpers of `_bits.py`, the partial store
 `_write_part`, and `validation/` (the harness, the lockstep, the batch runner).
 
-Not built: exception entry (traps, overflow, address errors, SYSCALL and BREAK raise their
-ExcCode and `step()` stops with `NotImplementedError`: rung 2; when it is built, a load
-that raises Address Error must leave rt unchanged, which the handlers do not yet ensure),
-CFC0/CTC0, the TLB operations and CACHE (rung 2/4), CP0's side effects and writable bits
-(rung 2), the FPU (rung 3).
+Not built at rung 1: exception entry, CFC0/CTC0, the TLB operations, CP0's side effects
+and writable bits (all rung 2, below), CACHE's effect (rung 4), the FPU (rung 3).
 
 Provisional (each marked in its module): the N64 deviations (n64brew, OBSERVED; decision
 4), divide by zero (nemu64-test and krom's PNGs; HYPOTHESIS until nemu64-test runs, U1/U3),
 LWR sign-extending where the manual says "not affected (in 32-bit mode)", a partial
-doubleword store as two single writes, MTC0 keeping the value sign-extended, a successful
-SC leaving the LLbit set.
+doubleword store as two single writes, a successful SC leaving the LLbit set. (MTC0
+keeping the value sign-extended was replaced at rung 2: MTC0 moves all 64 bits,
+decision 8.)
+
+## Rung 2: the board and the lockstep, ROM by ROM
+
+`nice taskset -c 0-19,21-31 python3 validation/run_cputest.py --folder Exceptions -- --resync`
+(and `--folder CP0`); `--live` records anew (MAME_ROMPATH; `-- --resync --frames 3000
+--seconds 30` for the long waits). Lines run from the instruction after the entry to the
+first arrival at the final loop (COP0Register: one whole iteration, its screen is drawn in
+the loop). "Inputs" are MAME's values the core takes (validation.md): Count at an MFC0,
+the timer's Count where IP7 rises, an interrupt's boundary.
+
+| ROM | Board | Lockstep lines | Classified | Notes |
+| --- | --- | ---: | ---: | --- |
+| COP0Cause | PASS | 29,691,053 | 2 | MTC0 Cause x 2 (MAME writes more than IP1-0); the timer: 1 input |
+| COP0Register | PASS | 1,003,997 | 1 | PRId (MAME 0x0B00); Config taken from MAME at its first read |
+| ExceptionCompareDisabled | classified (timing) | pending | | four waits of 2^24 Counts; recording |
+| ExceptionCompareRegisters | PASS | 29,798,011 | 1 | Cause.CE; the timer interrupt's boundary: 1 input |
+| ExceptionSyscall | PASS | 1,067,263 | 1 | Cause.CE |
+| ExceptionSyscallDelay | PASS | 1,067,279 | 2 | Cause.CE x 2 |
+| ExceptionSyscallDelay2 | PASS | 1,067,252 | 1 | Cause.CE |
+| ExceptionSyscallWhileInException | PASS | 1,067,345 | 2 | Cause.CE x 2 |
+| ExceptionTLBReadMiss | PASS | 1,114,966 | 1 | the XTLB vector |
+| ExceptionTLBReadMissDelay | PASS | 1,114,906 | 1 | the XTLB vector |
+| ExceptionTLBReadMissNested | PASS | 1,115,041 | 2 | the XTLB vector, Cause.CE |
+| ExceptionTLBReadMissNestedDelay | PASS | 1,114,998 | 2 | the XTLB vector, BD kept under EXL |
+| ExceptionTLBWriteMiss | PASS | 1,114,964 | 1 | the XTLB vector |
+| ExceptionTLBWriteMissDelay | PASS | 1,115,015 | 1 | the XTLB vector |
+| ExceptionTEQ | PASS | 1,070,619 | 1 | Cause.CE |
+| ExceptionTEQDelay | PASS | 1,070,668 | 2 | Cause.CE x 2 |
+| ExceptionUnaligned | PASS | 1,072,408 | 1 | MAME raises no Address Error |
+| ExceptionUnalignedDelay | PASS | 1,072,335 | 1 | MAME raises no Address Error |
+| ExceptionVIIntrDisabled | classified (M3: the board's VI) | 53,230,378 | 0 | 7,456,545 MFC0 Count reads served from MAME (its Sleep loop) |
+
+**Seeded faults through the lockstep** (`scripts/seeded_faults.py --rung2-only --lockstep
+ExceptionSyscallDelay ExceptionTLBReadMissNestedDelay ExceptionUnaligned ExceptionTEQDelay
+COP0Register --python ~/.local/bin/pypy3.11`): 4 / 14 caught (BD in a delay slot, a refill
+at the general vector, the address-error load writing rt, EPC overwritten under EXL).
+Missed, each for a reason: Cause.CE kept and the XTLB vector never used (the mutant then
+agrees with MAME, whose differences are classified), MTC0 moving 32 bits (krom's programs
+write sign-extended values), the global bit (no TLB entry is written), EXL and
+interrupts, Compare's write and IP7, Int0 in IP3 (only the long Compare/VIIntr programs
+take interrupts), Random (not compared), Context after an address error (MAME raises
+none), NMI (no program raises one). The unit tests catch all fourteen.
+
+## What rung 2 built, and what it did not
+
+Built (era3-26): `cp0.py` (every CP0 register's writable bits and side effects, the
+reserved registers' latch, Count/Compare and IP7, Random and Wired, the 32-entry TLB and
+TLBR/TLBWI/TLBWR/TLBP, translation for the 32- and 64-bit Kernel, Supervisor and User
+segments, exception entry with EPC, Cause.BD/CE/ExcCode and the vectors, the Watch
+exception, the interrupt pins, NMI and soft reset); CFC0/CTC0 (inert); MTC0 moving 64
+bits; the step that takes interrupts at the boundary and an excepting instruction's
+exception after its handler, **keeping rt** (rung 1's open item: a load raising Address
+Error leaves rt unchanged: `test_a_load_raising_address_error_leaves_rt_unchanged` and a
+seeded fault). docs/cp0-tlb.md has each register's evidence; decisions.md rows 8-20 the
+provisional choices.
+
+Not built: BC0F/BC0T/BC0FL/BC0TL (decision 20), the cache-error exception (rung 4), the
+bus-error exceptions (no board raises them; SysAD has no error signal in `bus.py` yet),
+TLB shutdown (U7), the CP0 hazards (rung 6) and an exception's cost (rung 5).
+
+Board interface (rung 2): `set_interrupt_pins(level)` (Int4-0, level-sensitive), `nmi()`,
+`reset(cold=False)` (soft reset); n64-python's branch `krom-cp0` wires the MI to Int0.
 
 ## Next
 
-Rung 1 is closed by the board-side judges above (era3-12, 2026-12-04). Rung 2 next:
-exception entry first (the traps and overflow handlers already raise their codes), with the
-open item that a load raising Address Error leaves rt unchanged. nemu64-test (built by
-n64-python M1) runs once rungs 2-3 exist: its libdragon IPL3 needs `SWC1`, its runner
-`CTC1` and exception entry; its `arithmetic` group then settles U1/U3 and the deviations.
-CACHE has no effect until rung 4 (`03e5131`, raised by n64-python M1: every IPL3 runs it).
+Rung 3 (era3-27): CP1. Then era3-28 runs nemu64-test (its libdragon IPL3 needs `SWC1`):
+the rung-2 groups `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`,
+`overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` judge
+decisions 8-20, and merges n64-python's `krom-cp0` branch. CACHE has no effect until rung
+4 (`03e5131`).
