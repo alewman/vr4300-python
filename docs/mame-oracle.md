@@ -79,7 +79,11 @@ instruction** (1,000,000 lines = 1,000,000 cycles), and the entry is reached at 
     rung-2 lockstep, validation.md): a misaligned LW/LH/LD/SW/SH/SD raises no Address
     Error (the aligned word is read); a TLB miss with KX set goes to the 32-bit refill
     vector; Cause.CE is kept by exceptions other than Coprocessor Unusable; an exception
-    taken with EXL set clears Cause.BD.
+    taken with EXL set clears Cause.BD; MTC0 Cause writes more than IP1-IP0; PRId reads
+    0x0B00. **Its interrupts are scheduled events**: Count and Cause show the timer or a
+    pin only on the line where the interrupt is already taken (Count jumps from Compare - 1
+    to Compare + 3 across the entry), and IP7 can rise a few instructions after Count
+    reaches Compare; the trace has no line for the entry itself.
 
 ## What it decides
 

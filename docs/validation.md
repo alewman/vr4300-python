@@ -97,8 +97,12 @@ Config write (0x0006E463, DOC: n64brew Initial Program Load; found by COP0Regist
 EntryLo0/1, Wired and Compare compared before every instruction; MAME given the same
 launcher state at its entry breakpoint (`mame_trace.py --launcher`). Inputs from MAME,
 counted: Count (MAME's cycles, not the hardware's; the core's own timer sets IP7 from
-MAME's Count), the interrupt pins (Cause IP6-2, the board's), MFC0 of Random (MAME keeps
-none), and the CP0 registers MAME has no symbol for, taken at their first read.
+MAME's Count), the interrupt pins (Cause IP6-2, the board's, after every instruction),
+MFC0 of Count and Random (MAME keeps no Random), and the CP0 registers MAME has no symbol
+for, taken at their first read. MAME's interrupts are scheduled events with no trace line
+of their own: when MAME's next line is an interrupt entry at the core's PC, the core is
+given that line's Count and pins and takes the boundary itself (its own IP7, masks and
+entry decide); where IP7 rises on MAME's next line, the core gets that line's Count.
 
 | Class | MAME 0.285 (OBSERVED) | The core, and why |
 | --- | --- | --- |
@@ -106,6 +110,9 @@ none), and the CP0 registers MAME has no symbol for, taken at their first read.
 | TLB miss with Status.KX set | the 32-bit refill vector, 0x80000000 | the XTLB refill vector, 0x80000080: UM Table 6-3, krom's TLB pictures (Handler PC 0x80000080) |
 | an exception taken with EXL set | clears Cause.BD | keeps BD with EPC: UM Figure 6-14, krom's TLBReadMissNestedDelay (Cause 0x80000008 nested) |
 | a misaligned LW/LH/LD/SW/SH/SD | no exception; reads the aligned word | Address Error (AdEL/AdES): UM 6.4.7, krom's ExceptionUnaligned pictures (EPC, Cause 0x10, BadVAddr, Context 0x00400000) |
+| MTC0 Cause | writes more than IP1-IP0 (all ones read back 0xFFFF03FF) | only IP1-IP0: UM 6.3.6, krom's COP0Cause picture |
+| PRId | 0x0B00 | 0x0B22: krom's COP0Register picture, n64brew (retail units), nemu64-test |
+| the timer's edge | Cause.IP7 rises a few instructions after its own Count reaches Compare (its timer is a scheduled event) | IP7 when Count (MAME's, an input) reaches Compare: UM 6.3.4; a MAME timing artefact either way |
 
 As at rung 1, every class is one where a tier-3 source sides with the core; none is a
 hardware run we saw. Counts per ROM are in [status.md](status.md).

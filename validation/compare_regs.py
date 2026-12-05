@@ -237,6 +237,11 @@ def classify(
         vaddr = (before[rs] + ((op & 0xFFFF) ^ 0x8000) - 0x8000) & M64
         if vaddr & (size - 1) and mame[CAUSE] == before[CAUSE] and mame[EPC] == before[EPC]:
             return MAME_NO_ADE
+    if RUNG2 and CAUSE in diff and (mame[CAUSE] ^ core[CAUSE]) == 0x8000:
+        rest = diff - {CAUSE}
+        mfc0_cause = op >> 21 in (0x200, 0x201) and rd == 13 and rest == {rt}
+        if not rest or (mfc0_cause and (mame[rt] ^ core[rt]) & M32 == 0x8000):
+            return TIMER_EDGE
     if RUNG2 and op >> 21 in (0x204, 0x205) and rd == 13 and diff == {CAUSE}:
         if (core[CAUSE] ^ before[CAUSE]) & ~0x300 == 0:
             return MAME_CAUSE_WRITE
@@ -280,6 +285,14 @@ CAUSE_CE = (
 )
 
 
+#: Rung 2 (OBSERVED, MAME 0.285): MAME's timer is an event; its Cause.IP7 rises a few
+#: instructions after its own Count reaches Compare (krom's ExceptionCompareDisabled: Count
+#: = Compare at one line, IP7 five lines on). The core sets IP7 when Count (MAME's, an
+#: input) reaches Compare (UM 6.3.4), so the two can differ in IP7 alone for a few lines.
+TIMER_EDGE = (
+    "the timer: Cause.IP7 rises when Count reaches Compare in the core (UM 6.3.4, Count "
+    "from MAME), a few instructions later in MAME (its timer is a scheduled event)"
+)
 #: Rung 2 (OBSERVED, MAME 0.285): an MTC0 to Cause writes more than IP1-IP0 in MAME (all
 #: ones read back 0xFFFF03FF); the core writes only IP1-IP0, as UM 6.3.6 says and krom's
 #: COP0Cause picture shows (all ones: 0x30000300 under its mask).
