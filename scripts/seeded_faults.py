@@ -12,8 +12,8 @@ handler lint's own seeded faults are in tests/test_handler_subset.py.
 
 Rung 1: ``--lockstep ROM...`` runs each rung-1 and rung-2 fault (the ones after ``RUNG1``)
 through validation/compare_regs.py instead, replaying each ROM's recording
-(``tests/mame_traces/regs/<ROM>.zst``, or ``regs-rung2/`` for the CP0 and Exceptions
-programs); a fault is caught when any replay fails.
+(``tests/mame_traces/regs/<ROM>.zst``, ``regs-rung2/`` for the CP0 and Exceptions
+programs, ``regs-rung3/`` for the CP1 programs); a fault is caught when any replay fails.
 
     python scripts/seeded_faults.py --lockstep CPUADD CPUDADDU LL_LLD_SC_SCD --python pypy3
 """
@@ -208,11 +208,56 @@ FAULTS = [
         "            cp0[ERROREPC] = pc",
         "NMI in a delay slot: ErrorEPC not the branch",
     ),
+    # rung 3 (era3-27): the five the brief names, then more (from index RUNG3)
+    (
+        "_fpu.py",
+        "fpr[n & 30] = (fpr[n & 30] & M32) | ((value & M32) << 32)",
+        "fpr[n & 30] = (fpr[n & 30] & HIGH) | (value & M32)",
+        "FR = 0 pairing reversed (an odd register written to the low word)",
+    ),
+    (
+        "_softfloat.py",
+        "    if mode == RP:\n",
+        "    if mode == -1:\n",
+        "a rounding mode ignored (RP rounds as RM)",
+    ),
+    (
+        "_softfloat.py",
+        "    return fcr31 | ((cause >> (CAUSE_SHIFT - FLAGS_SHIFT)) & 0x7C)",
+        "    return (fcr31 & ~0x7C) | ((cause >> (CAUSE_SHIFT - FLAGS_SHIFT)) & 0x7C)",
+        "FCR31's flags not sticky",
+    ),
+    (
+        "cpu.py",
+        "if z >= 0 and not (status >> (STATUS_CU_SHIFT + z)) & 1 and not (z == 0 and kernel):",
+        "if z >= 0 and z != 1 and not (status >> (STATUS_CU_SHIFT + z)) & 1 and not (z == 0 and kernel):",
+        "Status.CU1 unchecked",
+    ),
+    (
+        "_softfloat.py",
+        "    if ka == DENORM or kb == DENORM or ka == QNAN or kb == QNAN:",
+        "    if ka == QNAN or kb == QNAN:",
+        "a denormal source not trapping",
+    ),
+    ("_fpu.py", "        return fs & 30", "        return fs", "FR = 0: fs's bit 0 not ignored"),
+    (
+        "_softfloat.py",
+        "        return SNAN if (frac >> (f - 1)) & 1 else QNAN",
+        "        return QNAN if (frac >> (f - 1)) & 1 else SNAN",
+        "the NaN kinds as IEEE 754-2008 has them (fraction MSB set = quiet)",
+    ),
+    (
+        "_softfloat.py",
+        "    fcr31 = (fcr31 & ~CAUSE_MASK) | cause",
+        "    fcr31 = fcr31 | cause",
+        "the Cause field not replaced",
+    ),
 ]
 
-#: The first rung-1 fault, the first rung-2 fault.
+#: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault.
 RUNG1 = 16
 RUNG2 = 24
+RUNG3 = 38
 
 
 def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
@@ -245,10 +290,14 @@ def _replay(stem: str, python: str, env: dict) -> bool:
     programs, in CP0/ and Exceptions/, replay with ``--rung2``)."""
     tests = ROOT / "reference" / "src" / "krom-n64" / "CPUTest"
     rom = next(p for p in tests.rglob(f"{stem}.*") if p.suffix in (".N64", ".n64"))
-    rung2 = rom.relative_to(tests).parts[0] != "CPU"
-    record = ROOT / "tests" / "mame_traces" / ("regs-rung2" if rung2 else "regs") / f"{stem}.zst"
+    folder = rom.relative_to(tests).parts[0]
+    rung2 = folder in ("CP0", "Exceptions")
+    recordings = {"CPU": "regs", "CP1": "regs-rung3"}.get(folder, "regs-rung2")
+    record = ROOT / "tests" / "mame_traces" / recordings / f"{stem}.zst"
     # --resync: classified differences from MAME pass; an unclassified one fails the run.
     command = [python, str(ROOT / "validation" / "compare_regs.py"), str(rom), "--resync"]
+    if folder == "CP1":
+        command.append("--rung3")
     if rung2:
         command.append("--rung2")
         command += ["--iterations", "1"] if stem == "COP0Register" else []
@@ -264,6 +313,7 @@ def main() -> int:
     parser.add_argument("--python", default=sys.executable, help="the interpreter with pytest")
     parser.add_argument("--lockstep", nargs="+", metavar="ROM", help="rung-1 faults by replay")
     parser.add_argument("--rung2-only", action="store_true", help="only rung 2's faults")
+    parser.add_argument("--rung3-only", action="store_true", help="only rung 3's faults")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
@@ -272,7 +322,9 @@ def main() -> int:
     missed = 0
     faults = FAULTS[RUNG1:] if args.lockstep else FAULTS
     if args.rung2_only:
-        faults = FAULTS[RUNG2:]
+        faults = FAULTS[RUNG2:RUNG3]
+    if args.rung3_only:
+        faults = FAULTS[RUNG3:]
     if args.lockstep:
         clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
         failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]

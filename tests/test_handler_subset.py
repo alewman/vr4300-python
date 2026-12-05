@@ -33,17 +33,20 @@ from vr4300_python._decode import all_forms  # noqa: E402
 
 SRC = Path(sys.modules["vr4300_python._decode"].__file__).resolve().parent
 
+#: The pure helper modules: their functions may be imported by name into a handler module
+#: (``_bits.py`` from rung 0, the soft-float ``_softfloat.py`` from rung 3).
+PURE_MODULES = ("_bits.py", "_softfloat.py")
 #: The modules whose classes hold handlers. A rung that adds a family module adds it here.
 MODULES = tuple(
     sorted(
-        p.name for p in SRC.glob("_*.py") if p.name not in ("__init__.py", "_decode.py", "_bits.py")
+        p.name
+        for p in SRC.glob("_*.py")
+        if p.name not in ("__init__.py", "_decode.py", *PURE_MODULES)
     )
 )
-#: The pure helper module: its functions may be imported by name into a handler module.
-PURE_MODULE = "_bits.py"
 
 #: Architectural state a handler may read (UM 3.1, 7.2).
-READABLE = frozenset({"gpr", "hi", "lo", "pc", "ll_bit", "fpr", "fcr31"})
+READABLE = frozenset({"gpr", "hi", "lo", "pc", "ll_bit", "fpr", "fcr0", "fcr31"})
 #: ... and write. ``gpr`` and ``fpr`` only by subscript; ``delay_target`` and ``nullify``
 #: write only.
 WRITABLE = frozenset(
@@ -58,11 +61,13 @@ BUS = {"_read8": 1, "_read16": 1, "_read32": 1, "_read64": 1,
 #: The control primitives, none a data access: the exception primitive (records the
 #: ExcCode; step() takes it after the handler), and from rung 1 CP0 as a register file
 #: (``_cp0_read``, ``_cp0_write``) and LL's LLAddr (``_set_lladdr``); from rung 2 the TLB
-#: operations' primitives (``_tlb_read``, ``_tlb_write``, ``_tlb_probe``).
+#: operations' primitives (``_tlb_read``, ``_tlb_write``, ``_tlb_probe``); from rung 3
+#: Status.FR read by the FPU family (``_fr``).
 CONTROL = {"_exception": 0, "_cp0_read": 0, "_cp0_write": 0, "_set_lladdr": 0,
-           "_tlb_read": 0, "_tlb_write": 0, "_tlb_probe": 0}  # fmt: skip
-#: Methods the handlers share, linted with the same rules as the handlers (none yet).
-HELPERS: frozenset[str] = frozenset()
+           "_tlb_read": 0, "_tlb_write": 0, "_tlb_probe": 0, "_fr": 0}  # fmt: skip
+#: Methods the handlers share, linted with the same rules as the handlers (rung 3: the FPU
+#: family's register views and its end of operation, _fpu.py).
+HELPERS = frozenset({"_fs", "_fgr_read32", "_fgr_write32", "_fgr64", "_fpu_store"})
 BUILTINS = frozenset({"int", "bool"})
 #: A VR4300 instruction reaches memory in one DC stage at most (UM 4.1, Table 4-1).
 DATA_ACCESSES = 1
@@ -91,6 +96,7 @@ CALL_OWNERS = {
     "_tlb_write": {"_op_tlbwi", "_op_tlbwr"},
     "_tlb_probe": {"_op_tlbp"},
     "_set_lladdr": {"_op_ll", "_op_lld"},
+    "_fr": {f.handler for f in all_forms() if f.family == "fpu"},
 }
 
 ALLOWED_NODES = (
@@ -116,7 +122,9 @@ def _is_int_expression(node: ast.expr) -> bool:
 class Module:
     """One source file: its integer constants, pure helpers (own or imported) and methods."""
 
-    def __init__(self, path: Path, tree: ast.Module, pure: dict[str, ast.FunctionDef]) -> None:
+    def __init__(
+        self, path: Path, tree: ast.Module, pure: dict[str, dict[str, ast.FunctionDef]]
+    ) -> None:
         self.path = path
         self.constants: set[str] = set()
         self.functions: dict[str, ast.FunctionDef] = {}
@@ -125,11 +133,11 @@ class Module:
             if isinstance(node, ast.Assign) and _is_int_expression(node.value):
                 for target in node.targets:
                     self.constants.update(t.id for t in ast.walk(target) if isinstance(t, ast.Name))
-            elif isinstance(node, ast.ImportFrom) and node.module == PURE_MODULE[:-3]:
+            elif isinstance(node, ast.ImportFrom) and node.module in pure:
                 for alias in node.names:
-                    if alias.name in pure:
-                        self.functions[alias.asname or alias.name] = pure[alias.name]
-                    else:  # an integer constant of _bits.py (M32, M64)
+                    if alias.name in pure[node.module]:
+                        self.functions[alias.asname or alias.name] = pure[node.module][alias.name]
+                    else:  # an integer constant of a pure module (M32, FCR31_C)
                         self.constants.add(alias.asname or alias.name)
             elif isinstance(node, ast.FunctionDef):
                 self.functions[node.name] = node
@@ -139,17 +147,34 @@ class Module:
                         self.methods[item.name] = item
 
 
-def _load_modules() -> tuple[dict[str, Module], Module]:
-    pure_tree = ast.parse((SRC / PURE_MODULE).read_text(), filename=PURE_MODULE)
-    pure = Module(SRC / PURE_MODULE, pure_tree, {})
+def _load_modules() -> tuple[dict[str, Module], dict[str, Module]]:
+    pure: dict[str, Module] = {}
+    functions: dict[str, dict[str, ast.FunctionDef]] = {}
+    for name in PURE_MODULES:  # in order: _softfloat.py imports from _bits.py
+        tree = ast.parse((SRC / name).read_text(), filename=name)
+        pure[name] = Module(SRC / name, tree, functions)
+        functions[name[:-3]] = {
+            n: f for n, f in pure[name].functions.items() if n in _defined(tree)
+        }
     modules = {
-        name: Module(SRC / name, ast.parse((SRC / name).read_text(), filename=name), pure.functions)
+        name: Module(SRC / name, ast.parse((SRC / name).read_text(), filename=name), functions)
         for name in MODULES
     }
     return modules, pure
 
 
-MODULE_FILES, PURE = _load_modules()
+def _defined(tree: ast.Module) -> set[str]:
+    return {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+
+MODULE_FILES, PURE_FILES = _load_modules()
+#: Each pure function's home module (its names are looked up there).
+HOME = {
+    id(fn): module
+    for module in [*PURE_FILES.values(), *MODULE_FILES.values()]
+    for name, fn in module.functions.items()
+    if name in _defined(ast.parse(module.path.read_text()))
+}
 
 
 def _find(name: str) -> tuple[Module, ast.FunctionDef]:
@@ -368,27 +393,31 @@ def _closure(name: str) -> tuple[list[str], Footprint]:
     """Lint a handler and every helper it reaches; its footprint, helpers folded in."""
     module, fn = _find(name)
     errors, fp = check_function(fn, module, method=True, handler=True)
-    seen: set[str] = set()
-    pending = list(fp.calls)
+    seen: set[int] = set()
+    pending = [(callee, module) for callee in fp.calls]
     while pending:
-        callee = pending.pop()
-        if callee in seen or callee in BUS or callee in CONTROL:
+        callee, where = pending.pop()
+        if callee in BUS or callee in CONTROL:
             continue
-        seen.add(callee)
         if callee in HELPERS:
-            helper_module, helper = _find(callee)
-            more, sub = check_function(helper, helper_module, method=True, handler=False)
+            home, helper = _find(callee)
+            if id(helper) in seen:
+                continue
+            seen.add(id(helper))
+            more, sub = check_function(helper, home, method=True, handler=False)
         else:
-            # A pure helper of _bits.py may call another one the handler's module did not
-            # import (udivmod64 -> _udiv_byte): look it up in _bits.py.
-            helper = module.functions.get(callee) or PURE.functions[callee]
-            more, sub = check_function(
-                helper, PURE if callee in PURE.functions else module, method=False, handler=False
-            )
+            # A pure helper is linted in its own module, where it may call helpers its
+            # caller's module did not import (udivmod64 -> _udiv_byte, add -> classify).
+            helper = where.functions[callee]
+            if id(helper) in seen:
+                continue
+            seen.add(id(helper))
+            home = HOME.get(id(helper), where)
+            more, sub = check_function(helper, home, method=False, handler=False)
         errors += more
         fp.reads |= sub.reads
         fp.writes |= sub.writes
-        pending += sub.calls
+        pending += [(c, home) for c in sub.calls]
         fp.calls |= sub.calls
     return errors, fp
 
@@ -440,9 +469,11 @@ def test_every_method_named_like_a_handler_is_in_the_table():
     assert {"_reserved", "_phi", "_fpu_unimplemented", "_op_sync"} <= set(HANDLERS)
 
 
-def test_the_pure_helpers_keep_to_the_subset():
-    for name, fn in PURE.functions.items():
-        errors, fp = check_function(fn, PURE, method=False, handler=False)
+@pytest.mark.parametrize("module", PURE_MODULES)
+def test_the_pure_helpers_keep_to_the_subset(module):
+    pure = PURE_FILES[module]
+    for name, fn in pure.functions.items():
+        errors, fp = check_function(fn, HOME.get(id(fn), pure), method=False, handler=False)
         assert not errors, "\n".join(errors)
         assert not fp.reads and not fp.writes, name
 

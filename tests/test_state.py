@@ -80,8 +80,7 @@ def test_a_branch_target_is_taken_after_the_delay_slot():
 
 
 def test_unbuilt_handlers_say_their_rung_and_exceptions_are_taken():
-    core, _ = make([0xC4000000])  # LWC1: rung 3
-    core.cp0[CP0_STATUS] |= 1 << 29  # CU1
+    core, _ = make([0x41000000])  # BC0F: not built (decision 20); LWC1 until rung 3
     with pytest.raises(NotImplementedError, match="later rung"):
         core.step()
     core, _ = make([0x0000000E])  # SPECIAL 0Eh: reserved -> RI, taken (rung 2)

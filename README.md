@@ -11,7 +11,7 @@ its write buffer and its five-stage pipeline. The first board to use it is
 [n64-python](../n64-python) (Phase 0 beside this one); the iQue Player and the 64DD are
 the same CPU.
 
-**Status (2026-12-04): rungs 0, 1 and 2 pass** ([docs/status.md](docs/status.md)). The
+**Status (2026-12-04): rungs 0, 1, 2 and 3 pass** ([docs/status.md](docs/status.md)). The
 decode table is generated from the manual's opcode figures (UM Figures 16-1 and 17-3); a
 disassembler prints MAME's text. **Rung 1** adds the whole integer ISA (32- and 64-bit
 arithmetic, logic, shifts, multiply and divide, branches with delay slots and likely
@@ -26,9 +26,15 @@ vectors, interrupts, NMI and soft reset ([docs/cp0-tlb.md](docs/cp0-tlb.md)); kr
 CPUTest/CP0 and CPUTest/Exceptions programs run through n64-python's board (17 of 19 show
 their pictures' verdicts; one waits for the caches, one for the board's VI) and in
 register lockstep with MAME, every difference classified (krom's pictures side with the
-core in each class). "Agrees with MAME" is fidelity to a detector, not hardware accuracy;
-krom's pictures are the author's expected screens. Not yet: the FPU (rung 3), caches
-(rung 4), timing (rung 5), CP0 hazards (rung 6). Local git only, no remote; the open
+core in each class). **Rung 3** adds the FPU (CP1) over an integer soft-float (no host
+float in the semantics: [docs/fpu.md](docs/fpu.md)): every instruction of UM chapter 17,
+the four rounding modes, the VR4300's unimplemented-operation traps, the FR = 0 register
+pairing; krom's 46 CPUTest/CP1 programs run through n64-python's board (45 match their
+pictures pixel for pixel; the timing program waits for rung 5) and in register lockstep
+with MAME with the FPU registers compared, and libdragon's IPL3 now reaches nemu64-test's
+entry. "Agrees with MAME" is fidelity to a detector, not hardware accuracy; krom's
+pictures are the author's expected screens. Not yet: caches (rung 4), timing (rung 5),
+CP0 hazards (rung 6). Local git only, no remote; the open
 decisions are in [docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
@@ -36,7 +42,7 @@ Start with [docs/start-here.md](docs/start-here.md), then
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"
-.venv/bin/python -m pytest -q                  # rungs 0-2; PyPy 3.11 the same
+.venv/bin/python -m pytest -q                  # rungs 0-3; PyPy 3.11 the same
 python3 scripts/gen_decode.py --check          # the decode table matches the transcription
 ```
 
@@ -49,6 +55,7 @@ MAME_ROMPATH=... python3 validation/run_cputest.py --live --jobs 4 -- --resync  
 python3 validation/run_cputest.py -- --resync                                  # replay the recordings (45 / 45)
 python3 validation/run_cputest.py --folder Exceptions -- --resync              # rung 2 (17 / 17)
 python3 validation/run_cputest.py --folder CP0 -- --resync                     # rung 2 (2 / 2)
+python3 validation/run_cputest.py --folder CP1 -- --resync                     # rung 3 (46 / 46)
 ```
 
 Nothing fetched is committed (`reference/` is ignored). The test ROMs fetched include

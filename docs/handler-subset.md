@@ -19,7 +19,11 @@ the CP0 moves and ERET, and with them: the bus method `_write_part`, the primiti
 the division helpers of `_bits.py`. Rung 2 (era3-26, 2026-12-04) added CFC0, CTC0 and the
 TLB operations, with the primitives `_tlb_read` (TLBR only), `_tlb_write` (TLBWI, TLBWR)
 and `_tlb_probe` (TLBP); CP0's behaviour sits behind the primitives in `cp0.py`, which is
-not a handler module.
+not a handler module. Rung 3 (era3-27, 2026-12-04) added the FPU handlers (`_fpu.py`),
+with: the second pure module `_softfloat.py` (the integer soft-float), the primitive `_fr`
+(Status.FR, read-only, the FPU family only), `fcr0` readable, and the first **shared
+methods** (`_fs`, `_fgr_read32`, `_fgr_write32`, `_fgr64`, `_fpu_store`: the FPU's register
+views and its end of operation, linted as handlers are).
 
 ## What a handler is
 
@@ -49,6 +53,7 @@ not a handler module.
 | `pc` | yes: the handler's own address | no (only `step()`) | branches compute targets from it |
 | `ll_bit` | yes | yes | LL, LLD, SC, SCD, ERET only |
 | `fpr[0..31]` | yes | by subscript only | the FPU family |
+| `fcr0` | yes | no | CFC1 (rung 3) |
 | `fcr31` | yes | yes | the FPU family |
 | `delay_target` | no | yes | the branches and jumps only (the target after the delay slot) |
 | `nullify` | no | yes | the likely branches only (not taken: skip the delay slot) |
@@ -64,7 +69,8 @@ each register's writable bits and side effects inside them, cp0.py), callable on
 the system family; `_tlb_read`, `_tlb_write` and `_tlb_probe` (rung 2), callable only
 from TLBR, TLBWI/TLBWR and TLBP; and `_set_lladdr(vaddr)`,
 which loads LLAddr from the physical address (the translation stays inside the chip),
-callable only from LL and LLD.
+callable only from LL and LLD; and `_fr()` (rung 3), Status.FR (bit 26) read-only, callable
+only from the FPU family (the FR = 0 register pairing, _fpu.py).
 
 **Values.** GPRs, HI, LO and FPRs hold integers in 0..2^64-1; a 32-bit result is
 sign-extended to 64 bits before it is stored (UM 3.1), with the pure helpers of `_bits.py`
@@ -96,7 +102,8 @@ that no path through a handler makes two.
 `_exception(code)` is the exception primitive: it records the ExcCode (UM Table 6-2) of
 the first exception an instruction raises; `step()` takes it after the handler returns
 (rung 2: exception entry in cp0.py; the step also puts rt back, because an excepting
-instruction completes no register write, so a handler need not guard its write).
+instruction completes no register write, so a handler need not guard its write; rung 3:
+and the FPU register an LWC1/LDC1 names, both words of its FR = 0 pair).
 
 ## Constructs
 
@@ -105,9 +112,10 @@ conditional expression, `pass`, `return` (helpers only); integer constants and t
 module's integer constants (`EXC_RI`, `FCR31_CAUSE_E`, the masks imported from
 `_bits.py`); `+ - *`, `& | ^ ~ << >>`, unary `-`, comparisons including chained ones,
 `not and or`, `in` against a tuple of constants; calls of three kinds only: the bus
-methods and `_exception` above, shared methods (none yet; linted as handlers are), and the
-pure helpers of `_bits.py` or of the handler's own module, which see no `self` and call
-nothing but each other, `int` and `bool`.
+methods and `_exception` above, shared methods (rung 3: the FPU's five; linted as handlers
+are), and the pure helpers of the pure modules (`_bits.py`, `_softfloat.py`) or of the
+handler's own module, which see no `self` and call nothing but each other, `int` and
+`bool`; a pure helper is linted in its own module.
 
 Not allowed: loops, comprehensions, lambdas, nested functions, `try`, `with`, `raise`,
 `global`, `nonlocal`, imports, `/`, `//`, `%`, `**`, floats, strings other than the
@@ -118,7 +126,10 @@ restoring division written out as eight calls of eight one-bit steps (no loop), 
 against Python's `divmod` in `tests/test_bits.py`; a generator may map them to its
 target's own divide. A pure helper may call another one its caller's module did not
 import (the lint looks it up in `_bits.py`). The FPU's arithmetic (rung 3) will need its
-own helpers (integer rounding) under the same rule.
+own helpers (integer rounding) under the same rule: rung 3's `_softfloat.py` keeps it
+(the significand division is 64 restoring steps, `wide_divmod`; the square root 96
+digit-by-digit steps, `isqrt`; the bit length a binary search written out, `bitlen`), so
+no loop appears there either.
 
 ## Timing
 
@@ -139,15 +150,18 @@ slot and a likely branch's nullified slot.
 
 ## Checks
 
-`tests/test_handler_subset.py`, 405 tests at rung 2 (384 at rung 1, 42 at rung 0):
+`tests/test_handler_subset.py`, 580 tests at rung 3 (405 at rung 2, 384 at rung 1, 42 at
+rung 0):
 
-- each of the 124 built handlers, with every helper it reaches, keeps to the subset (124);
+- each of the 182 built handlers, with every helper it reaches, keeps to the subset (182);
 - each one's control effects belong to its class (`delay_target` and `nullify`: the
   branches and the BCzF/BCzT families; `ll_bit`: LL, LLD, SC, SCD, ERET; `return_target`:
   ERET), and each CP0 primitive is called only by its owners (`_cp0_read`/`_cp0_write`:
-  the system family; `_set_lladdr`: LL, LLD; the TLB primitives: their operations) (124);
-- each one makes at most one data access (124);
-- every `_op_*` method is a decode row's handler; the pure helpers keep to the subset (2);
+  the system family; `_set_lladdr`: LL, LLD; the TLB primitives: their operations; `_fr`:
+  the FPU family) (182);
+- each one makes at most one data access (182);
+- every `_op_*` method is a decode row's handler; the pure helpers of each pure module keep
+  to the subset (3);
 - the lint passes a clean handler and catches each of 23 seeded faults (a loop, I/O, a
   `getattr` dispatch, a table dispatch, division, a write to the clock, CP0 reached
   directly, a call below the bus methods, the translation, exception entry, a rebinding of

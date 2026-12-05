@@ -15,7 +15,7 @@ folder named by ``MAME_ROMPATH``. That romset is read in place; nothing from it
 is copied. Output goes to a fresh directory under ``tests/mame_traces/``
 (ignored): ``error.log`` holds one line per instruction (``noloop``: loops not
 collapsed), ``T pc r1 .. r31 hi lo totalcycles`` (``--cp0`` adds SR, LLAddr and EPC
-before totalcycles), and ``T.trace`` holds MAME's disassembly of each instruction
+before totalcycles; ``--cp0x`` rung 2's CP0 fields; ``--cp1`` FPR0-FPR31 and FCR31), and ``T.trace`` holds MAME's disassembly of each instruction
 (``--regs-to-trace``: the register lines go into ``T.trace`` instead,
 each before its disassembly line, and error.log holds none). ``--opcode`` prefixes each
 ``T.trace`` line with ``OP=<the instruction word>`` (rung 0: ``scripts/compare_disasm.py`` disassembles the
@@ -52,6 +52,10 @@ CP0_FIELDS = "SR,LLAddr,EPC"
 #: --cp0x (rung 2): the other CP0 registers MAME 0.285 names (Context, XContext, ErrorEPC,
 #: Config, WatchLo/Hi and TagLo/Hi have no symbol there), after CP0_FIELDS.
 CP0X_FIELDS = "Cause,BadVAddr,EntryHi,Index,PageMask,EntryLo0,EntryLo1,Wired,Compare,Count,Random"
+#: --cp1 (rung 3): the FPU's 32 registers as 64-bit patterns and FCR31 (MAME 0.285's symbols
+#: FPR0-FPR31 and CCR31, listed from manager.machine.devices[":maincpu"].state; FPS/FPD are
+#: the same registers as floats), after the CP0 fields.
+CP1_FIELDS = ",".join(f"FPR{n}" for n in range(32)) + ",CCR31"
 #: --launcher: the CP0 state krom's CP0 and Exceptions pictures show at the cartridge's entry
 #: (their "before" column, TEST ROM: the author's launcher left it; n64-python's
 #: validation/run_krom.py applies the same on the board), set at the entry breakpoint
@@ -71,6 +75,7 @@ def lua_script(
     to_trace: bool = False,
     cp0x: bool = False,
     launcher: bool = False,
+    cp1: bool = False,
 ) -> str:
     # The RSP's symbols are R1-R31 (and V0-V31, 128 bits wide, not printable here).
     rsp = ",".join(f"R{n}" for n in range(1, 32))
@@ -79,6 +84,8 @@ def lua_script(
         fields += f",{CP0_FIELDS}"
         if cp0x:
             fields += f",{CP0X_FIELDS}"
+        if cp1:
+            fields += f",{CP1_FIELDS}"
     count = fields.count(",") + 1
     fmt = " ".join(["T"] + ["%X"] * count + ["%d"])
     # --opcode: a dword read of the program space at the PC, masked to MAME's 32-bit
@@ -149,6 +156,9 @@ def main() -> int:
         "--launcher", action="store_true", help="set krom's launcher CP0 state at the entry"
     )
     parser.add_argument(
+        "--cp1", action="store_true", help="with --cp0, also add the FPRs and FCR31 (rung 3)"
+    )
+    parser.add_argument(
         "--regs-to-trace",
         action="store_true",
         help="write the register lines into T.trace (which may be a FIFO), not error.log",
@@ -193,6 +203,7 @@ def main() -> int:
             args.regs_to_trace,
             args.cp0x,
             args.launcher,
+            args.cp1,
         ),
         encoding="utf-8",
     )

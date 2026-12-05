@@ -6,7 +6,8 @@ decode and dispatch, the checks the figure's marks ask for, and the bus methods 
 SysAD protocol (``bus.py``). Rung 1: the integer handlers (``_arith.py`` ...
 ``_loadstore.py``), the LLAddr primitive, partial stores and ERET's return. Rung 2: CP0's
 registers, the TLB and translation, exception entry, interrupts, NMI and soft reset
-(``cp0.py``), and the step that takes them. Not yet: the FPU (rung 3), the caches and
+(``cp0.py``), and the step that takes them. Rung 3: the FPU (``_fpu.py`` over the
+integer soft-float ``_softfloat.py``). Not yet: the caches and
 write buffer (rung 4), stall timing (rung 5). Where the step meets one of those it raises
 ``NotImplementedError`` naming the rung, rather than guess.
 
@@ -223,6 +224,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         gpr = self.gpr
         rt = (op >> 16) & 31
         kept, ll_bit = gpr[rt], self.ll_bit
+        fpr = self.fpr
+        fpr_even, fpr_odd = fpr[rt & 30], fpr[rt | 1]
         if self.exc_code < 0:
             form = decode(op)
             code, z = gate(form, status)
@@ -242,11 +245,16 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             # that raises Address Error (or a TLB exception) leaves rt as it was (UM 6.4:
             # the instruction "caused the exception" and is restarted at EPC). The handlers
             # run to their end (docs/handler-subset.md), so the step puts rt back; rt is
-            # the only register an excepting instruction writes (loads, SC, LWL/LWR). LL's
+            # the only register an excepting instruction writes (loads, SC, LWL/LWR, and
+            # the FPU register of LWC1/LDC1; an FPU operation that traps writes nothing,
+            # _fpu.py). LL's
             # LLbit is put back too (HYPOTHESIS: no judge we hold reads it after a fault).
             gpr[rt] = kept
             self.ll_bit = ll_bit
             gpr[0] = 0
+            # LWC1/LDC1 load into an FPU register named by rt (both halves of its FR = 0
+            # pair, cp. _fpu.py); a faulting one leaves it as it was, as a GPR load does.
+            fpr[rt & 30], fpr[rt | 1] = fpr_even, fpr_odd
             self._enter_exception(pc, target >= 0)
         else:
             gpr[0] = 0  # r0 is hardwired to zero (UM 3.1): writes to it are discarded
@@ -272,6 +280,12 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         marks' checks, the handler's own, its data access)."""
         if self.exc_code < 0:
             self.exc_code = code
+
+    def _fr(self) -> int:
+        """Status.FR (bit 26: UM 6.3.5, Figure 6-5; DOC): 1 when the FPU has 32 registers
+        of 64 bits, 0 for the R4000 pairing (_fpu.py). A read-only view of CP0 for the FPU
+        family (docs/handler-subset.md)."""
+        return (self.cp0[CP0_STATUS] >> 26) & 1
 
     def _set_lladdr(self, vaddr: int) -> None:
         """LL/LLD: LLAddr takes bits 31-4 of the physical address (LL p.452; the

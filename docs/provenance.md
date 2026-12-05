@@ -6,7 +6,8 @@ provenance" rules: nothing copied or transcribed from GPL, LGPL or unlicensed co
 about the chip are not code; other emulators run only as closed boxes; permissive sources
 used with their notice kept. Written 2026-12-04 (work-queue task era3-11) at rung 1
 (`ad92786`); every later rung adds its rows (rung 2: era3-26, the cp0.py and test_cp0.py rows; krom's
-CP0 and Exceptions programs run as test programs, their pictures read as judges).
+CP0 and Exceptions programs run as test programs, their pictures read as judges; rung 3:
+era3-27, the _fpu.py, _softfloat.py and test_fpu.py rows, krom's CP1 programs).
 
 ## Sources by licence verdict
 
@@ -15,7 +16,7 @@ CP0 and Exceptions programs run as test programs, their pictures read as judges)
 | facts only (tier 2) | NEC VR4300 User's Manual U10504EJ7V0UMJ1 (UM; NEC's copyright); MIPS R4000/R4400 User's Manual, 2nd ed. (Heinrich; MIPS's copyright) | SHA-256 in `scripts/pinned_files.json` | decode (UM Figures 16-1 and 17-3, transcribed as facts into `data/um-opcode-figures.txt`), semantics, CP0, the SysAD protocol, interlocks |
 | facts only (tier 3) | n64brew wiki (CC BY-SA 4.0), seven pages pinned by revision (`scripts/pinned_wiki.json`) | revisions | the N64's deviations (SRA/SRAV, MULT/DIV upper bits, the imprecise load interlock), memory map, clocks |
 | code OK; read for facts (tier 3) | nemu64-test and n64-systemtest (MIT, lemmy-64) | `9a8b9f7`, `196f542` | their expectations cited where the manual says "undefined" (divide by zero, LL/SC, shifts); each such line HYPOTHESIS until the tests run here (era3-12). Nothing copied |
-| code OK, run as test programs (tier 3) | krom's PeterLemon/N64 (Unlicense) | `7085543` | the CPUTest programs of rung 1 (run, with MAME's registers beside them); hardware photographs as judges later |
+| code OK, run as test programs (tier 3) | krom's PeterLemon/N64 (Unlicense) | `7085543` | the CPUTest programs of rungs 1-3 (run, with MAME's registers beside them; through n64-python's board, their pictures as judges) |
 | code OK with notice, run only so far | bigbass1997/n64-tests (BSD-2-Clause) | `68e4a9f` | pinned; not yet run |
 | run only, nothing committed | Dillonb/n64-tests (release zip), Mr-Wiseguy/N64-Cache-Emulation-Tests (no licence) | SHA-256, `149b01d` | pinned; not yet run |
 | code OK (permissive), pinned but **not opened** | cen64 `vr4300/` (BSD-3-Clause), ares `ares/n64/cpu/` (ISC) | `e0641c8`, `6e67c8b` | nothing yet (decode.md: not opened); detectors from a later rung |
@@ -30,6 +31,8 @@ CP0 and Exceptions programs run as test programs, their pictures read as judges)
 | `src/vr4300_python/*.py` | written from UM's text and the n64brew pages; the deviations from n64brew (tier 3) with the manual's wording cited | clean |
 | `src/vr4300_python/cp0.py` (rung 2) | written from UM chapters 5-6 and the expectations of nemu64-test's `cop0`, `tlb`, `address_error_exception` and `exception_instructions` tests (MIT, read for facts: masks, read-back values) and krom's CP0/Exceptions pictures; no emulator's source opened (cen64, ares, MAME's source not read at rung 2) | clean |
 | `tests/test_cp0.py` (rung 2) | own; vectors from nemu64-test cited with its notice in the module docstring (MIT) | clean |
+| `src/vr4300_python/_softfloat.py`, `_fpu.py` (rung 3) | written from UM chapters 7, 8 and 17, the n64brew COP1 page (facts) and the expectations of nemu64-test's `src/tests/cop1` (MIT, read for facts: special cases, ranges, half mode); the soft-float's method (exact value, one rounding, integers only) from sh4-python's `fpu.py` and docs/fpu.md (MIT, ours), read for its shape only, no code shared (another chip, another manual); no emulator's source opened (cen64, ares, MAME's source not read at rung 3) | clean |
+| `tests/test_fpu.py` (rung 3) | own; nemu64-test rows restated as bit patterns with its notice in the module docstring (MIT); host floats used only as the test's oracle | clean |
 | `src/vr4300_python/disasm.py` | own; layout matched to MAME's output by running it, never its source | clean |
 | `scripts/`, `tests/`, `validation/` | own; the fetch scripts and handler lint follow the family's (MIT) | clean |
 | `tests/mame_traces/` | outputs of a closed box (MAME) on krom's test programs | outputs, not source |

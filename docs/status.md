@@ -24,8 +24,13 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 2 core side | MAME 0.285 register lockstep (tier 5) over the same 19 programs from the cartridge entry to the final loop (`run_cputest.py --folder CP0` and `--folder Exceptions`, each `-- --resync`; compare_regs.py `--rung2`) | **19 / 19 pass to their final loop** (245,046,828 lines compared; 0 unclassified divergences; 27 classified in seven classes: six where krom's pictures or the manual side with the core, and MAME's late timer edge, a timing artefact: validation.md "Rung 2 results"); per ROM below | 2026-12-04 |
 | 2 unit tests | UM chapters 5-6 (tier 2); nemu64-test and krom expectations (tier 3) | `tests/test_cp0.py`: 44 tests (registers' masks and side effects, exception entry, interrupts, NMI, soft reset, the TLB, the 32- and 64-bit segments, Watch); `test_handler_subset.py` 405 (124 handlers) | 2026-12-04 |
 | 2 gate | seeded one-line faults | **38 / 38** by the suite (24 of rungs 0-1, 14 of rung 2: the six the brief names, BD in a delay slot, EXL and interrupts, Random and Wired, a refill at the general vector, the address-error load writing rt, Compare's write and IP7, and eight more), full run at `c095924` (the run at `375427a` gave 37 / 38: the NMI-in-a-delay-slot fault, caught once its test was added). Through five short rung-2 replays, 4 / 14 (below) | 2026-12-04 |
-| 2 nemu64-test | `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` | **not run here**: its libdragon IPL3 needs `SWC1` (rung 3); era3-28's | |
-| 3-6 | not started | | |
+| 2 nemu64-test | `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` | **not run here**: era3-28's runner (its libdragon IPL3 now runs: rung 3 below) | |
+| 3 board side | krom's CPUTest/CP1, all 46 ROMs (the brief's 15 programs: 13 single, C's 16 conditions and 16 FPUCompare matrices, CP1TIMINGNTSC) through n64-python's board (worktree of branch `krom-cp1`, from `krom-cp0` `1262b97`, with `run_krom.py --folder CP1`), verdicts from the frame buffer against krom's pictures (tier 3); COP1FullMode and FPUCompare judged by the whole screen | **45 / 46 PASS**; **45 / 45** with a picture match its verdict, **all 45 pixel-identical** (480/480 or 240/240 lines); CP1TIMINGNTSC classified with rung 5 (instructions per VI line: the I-cache, the board's bus costs and the FPU latencies, as CPUTIMINGNTSC); core at the rung-3 commit | 2026-12-04 |
+| 3 core side | MAME 0.285 register lockstep (tier 5) with FPR0-FPR31 and FCR31 added to the compared fields (`run_cputest.py --folder CP1 -- --resync`, `compare_regs.py --rung3`, `mame_trace.py --cp1`), from the cartridge entry to the final loop | **45 / 45 pass** (all but CP1TIMINGNTSC: 64,593,395 lines; 0 unclassified divergences; 279 classified in two classes: MAME leaves FCR31's Cause and Flag bits (170; krom's FPUCompare pictures side with the core), MAME keeps a 32-bit result's upper word (109; nemu64-test, decision 22)); CP1TIMINGNTSC: below | 2026-12-04 |
+| 3 unit tests | UM chapters 7, 8, 17 (tier 2); n64brew and nemu64-test `cop1` expectations (tier 3) | `tests/test_fpu.py`: 73 tests (the soft-float against exact rationals in all four modes and bit for bit against the host's IEEE to nearest; special operands, overflow/underflow defaults, the FS flush, conversions and ranges, the 16 compare conditions, FCR31's settling; the handlers: FR pairing, upper words, traps, CTC1, CFC1, BC1, CU1, a faulting LWC1); `test_handler_subset.py` 580 (182 handlers) | 2026-12-04 |
+| 3 gate | seeded one-line faults | **8 / 8** rung-3 faults caught by the suite (FR = 0 pairing reversed, a rounding mode ignored, flags not sticky, CU1 unchecked, a denormal source not trapping, fs's bit 0 kept with FR = 0, the NaN kinds swapped, the Cause field not replaced); the full run: below | 2026-12-04 |
+| 3 libdragon IPL3 | nemu64-test's ROM (n64-python `reference/build/nemu64-test-9a8b9f7.z64`, SHA-256 `f76f8bae...`) booted on the board | IPL3 r7 runs **past `SWC1`** and reaches the cartridge entry 0x8006A018 after 2,799,449 instructions (Status 0x34000000, FCR31 0x00801004 there); nemu64-test's runner then runs its tests (FPE exceptions taken by its handlers) until its first **MFC2** at 0x800AB0A0 (Status 0x64000000: CU2 set; COP2 is not built, "later rung"); the screen is still black there (the runner's output is era3-28's to read) | 2026-12-04 |
+| 4-6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
 hardware. The decode's authority is the manual (tier 2); where the manual leaves a cell's
@@ -37,13 +42,14 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 1817 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 1817 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 2123 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2123 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
 nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 38 / 38 caught (about 40 min on a loaded machine)
 nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
 nice python3 validation/run_cputest.py --folder Exceptions -- --resync       # rung 2 replay: 17 / 17
 nice python3 validation/run_cputest.py --folder CP0 -- --resync              # rung 2 replay: 2 / 2
+nice python3 validation/run_cputest.py --folder CP1 -- --resync              # rung 3 replay: 46 / 46 (CP1TIMINGNTSC alone about 3 min)
 ruff check src tests scripts && ruff format --check src tests scripts
 ```
 
@@ -212,10 +218,59 @@ TLB shutdown (U7), the CP0 hazards (rung 6) and an exception's cost (rung 5).
 Board interface (rung 2): `set_interrupt_pins(level)` (Int4-0, level-sensitive), `nmi()`,
 `reset(cold=False)` (soft reset); n64-python's branch `krom-cp0` wires the MI to Int0.
 
+## Rung 3: the board and the lockstep
+
+Board: `run_krom.py --folder CP1` in n64-python's worktree (branch `krom-cp1`; `KROM_N64` =
+this repository's `reference/src/krom-n64`, this core first on `PYTHONPATH`, PyPy, 6 jobs:
+about one minute). Every PASS/FAIL program shows only PASS and its picture's words; every
+picture matches pixel for pixel, the 17 table programs (COP1FullMode, FPUCompare) by
+their whole screens.
+
+Lockstep: `nice taskset -c 0-19,21-31 python3 validation/run_cputest.py --folder CP1 -- --resync`
+(replay; `--live` records anew from MAME). Lines from the instruction after the entry to the
+first arrival at the final loop; classified as in validation.md "Rung 3 results".
+
+| ROM | Lines | Classified | ROM | Lines | Classified |
+| --- | ---: | ---: | --- | ---: | ---: |
+| CP1ABS | 1,256,141 | 7 | CP1CEQ | 1,414,409 | 0 |
+| CP1ADD | 1,397,776 | 9 | CP1CF | 1,413,559 | 0 |
+| CP1CEIL | 1,542,088 | 25 | CP1CLE | 1,414,409 | 0 |
+| COP1FullMode | 1,470,343 | 0 | CP1CLT | 1,414,409 | 0 |
+| CP1CVT | 1,626,660 | 15 | CP1CNGE | 1,415,259 | 0 |
+| CP1DIV | 1,397,785 | 11 | CP1CNGL | 1,415,259 | 0 |
+| CP1FLOOR | 1,543,788 | 25 | CP1CNGLE | 1,416,109 | 0 |
+| CP1MUL | 1,397,792 | 12 | CP1CNGT | 1,415,259 | 0 |
+| CP1NEG | 1,256,135 | 7 | CP1COLE | 1,415,259 | 0 |
+| CP1ROUND | 1,543,788 | 25 | CP1COLT | 1,415,259 | 0 |
+| CP1SQRT | 1,148,575 | 7 | CP1CSEQ | 1,415,259 | 0 |
+| CP1SUB | 1,397,783 | 7 | CP1CSF | 1,414,409 | 0 |
+| CP1TRUNC | 1,543,788 | 25 | CP1CUEQ | 1,415,259 | 0 |
+| FPUCompare-c.eq.s .. c.un.s (16) | 1,464,447-1,464,604 each, 23,431,909 in all | 13 each in LE, LT, NGE, NGL, NGLE, NGT, SEQ, SF (104); 0 in the 8 others | CP1CULE, CP1CULT, CP1CUN | 1,415,259, 1,415,259, 1,414,409 | 0 |
+
+The FPUCompare differences are the eight conditions that raise V on the NaN column (the
+signalling ones, and every condition on a signalling NaN): MAME leaves FCR31's V bits.
+
+## What rung 3 built, and what it did not
+
+Built (era3-27): `_softfloat.py` (the integer soft-float: rounding in four modes, the
+special operands, overflow, underflow and the FS flush, every conversion of UM Table 7-8,
+the compare), `_fpu.py` (every COP1 handler of Figure 17-3: LWC1/SWC1/LDC1/SDC1,
+MTC1/MFC1/DMTC1/DMFC1, CTC1/CFC1, BC1F/BC1T/BC1FL/BC1TL, ADD/SUB/MUL/DIV/SQRT/ABS/MOV/NEG
+in S and D, CVT, ROUND, TRUNC, CEIL, FLOOR, C.cond), the FR = 0 pairing, the primitive
+`_fr`, a faulting LWC1/LDC1 keeping its register (cpu.py), the rung-3 lockstep
+(`--rung3`, `--cp1`, two MAME classes) and n64-python's `run_krom.py --folder CP1` (its
+branch `krom-cp1`). docs/fpu.md has the account, decisions.md rows 21-32 the provisional
+choices.
+
+Not built: the FPU latencies and the trivial-case two-cycle completions (rung 5), the
+multiplication bug of early steppings (U9), COP2 (MFC2 and the rest still raise "later
+rung"; nemu64-test's `cop2` group reaches MFC2: era3-28).
+
 ## Next
 
-Rung 3 (era3-27): CP1. Then era3-28 runs nemu64-test (its libdragon IPL3 needs `SWC1`):
-the rung-2 groups `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`,
-`overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` judge
-decisions 8-20, and merges n64-python's `krom-cp0` branch. CACHE has no effect until rung
-4 (`03e5131`).
+era3-28 runs nemu64-test (its libdragon IPL3 now reaches the cartridge entry): the `cop1`
+group (88) judges decisions 21-32 (FCR0 0x0B00 against its 0xA00 first: decision 30), the
+rung-2 groups judge decisions 8-20; COP2's moves need a behaviour before its runner gets
+past `cop2` (nemu64-test `exception_instructions` and `cop2` say what the VR4300 does);
+n64-python's `krom-cp0` and `krom-cp1` branches to merge. CACHE has no effect until rung 4
+(`03e5131`).

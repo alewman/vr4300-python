@@ -16,7 +16,7 @@ trust their verdicts as theirs.
 | --- | --- | --- | --- | --- | --- |
 | NEC VR4300 User's Manual U10504EJ7V0UMJ1 | 2 | NEC, all rights reserved: facts only, cite page | SHA-256 `bcf8fd85...` | semantics, encodings, interlock rules, documented cycle counts | the N64 deviations (SRA, MULT inputs, imprecise LDI), undefined cases, CP0 hazards on this part |
 | MIPS R4000/R4400 User's Manual, 2nd ed. | 2 | MIPS, all rights reserved: facts only | SHA-256 `075775a6...` | the architecture (TLB, exceptions, 64-bit modes) | anything pipeline- or cache-specific (8-stage part, secondary cache) |
-| n64brew wiki: VR4300, COP1, MIPS III instructions | 3 | CC BY-SA 4.0: facts only | revisions in `scripts/pinned_wiki.json` | the deviations it reports, the FPU special cases | its own uncited claims stay HYPOTHESIS until a test ROM agrees |
+| n64brew wiki: VR4300, COP1, MIPS III instructions | 3 | CC BY-SA 4.0: facts only | revisions in `scripts/pinned_wiki.json` | the deviations it reports, the FPU special cases (rung 3: the qNaN pattern, half mode) | its own uncited claims stay HYPOTHESIS until a test ROM agrees |
 | nemu64-test (thelemmy) and its predecessor n64-systemtest (lemmy-64) | 3 | MIT: code OK with notice | `9a8b9f7`, `196f542` | 1,125 listed tests: arithmetic 396, RSP 243, COP1 88, cache 53, TLB 46+11, COP0 44, exceptions, traps, timing 18; self-checking verdicts | only what its author measured; must be **built** (cargo + nust64): not built tonight |
 | krom's N64 tests (PeterLemon/N64: CPUTest/CPU, CP0, CP1, Exceptions) | 3 | Unlicense | `7085543` | per-instruction results on screen, hardware photos (PNG) beside many | timing; verdict by picture compare, so a renderer is needed (or a RAM-result read) |
 | Dillon's n64-tests (26 per-instruction ROMs) | 3 | none stated: run only | release zip SHA-256 `28ee0af7...` | ALU results; a pass/fail convention ("young emulators") | everything else |
@@ -40,7 +40,7 @@ are tier 3: they say "on hardware"; we did not see the runs.
 | 0 | decode table generated from UM Figure 16-1; registers; a bus interface; a pure-functional harness | every encoding of the figure decodes to its row; reserved rows raise RI or are phi as the figure says |
 | 1 | integer ISA, 32- and 64-bit, delay slots, likely branches, LL/SC, unaligned loads, the N64 deviations | Dillon's 26 ROMs pass; krom CPUTest/CPU all match their photos (through the board or a minimal frame-buffer reader); MAME register lockstep over krom's ADD..XOR runs from the entry point |
 | 2 | CP0, exceptions, interrupts, TLB | krom CP0 and Exceptions (era3-26: board and MAME lockstep, "Rung 2 results"); nemu64-test `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` (era3-28: its libdragon IPL3 needs `SWC1`, rung 3) |
-| 3 | CP1 | nemu64-test `cop1` (88); krom CP1 |
+| 3 | CP1 | krom CP1 (era3-27: board and MAME lockstep, "Rung 3 results"); nemu64-test `cop1` (88) (era3-28) |
 | 4 | caches and the write buffer, CACHE ops | N64-Cache-Emulation-Tests; nemu64-test `cache` (53) |
 | 5 | timing: interlocks, multiply/divide, FPU latency, exceptions' cost, cache-miss costs with a fixed-latency bus | nemu64-test `timing` (18) and the `cycle`/`timing` feature builds; UM chapter 4 figures reproduced |
 | 6 | CP0 hazards | nemu64-test `cop0hazard` feature build |
@@ -116,6 +116,36 @@ entry decide); where IP7 rises on MAME's next line, the core gets that line's Co
 
 As at rung 1, every class is one where a tier-3 source sides with the core; none is a
 hardware run we saw. Counts per ROM are in [status.md](status.md).
+
+## Rung 3 results
+
+Two judges over krom's CPUTest/CP1 (the brief's 15 programs: 13 single programs, the C
+folder's 16 conditions and its FPUCompare matrix of 16 more, and CP1TIMINGNTSC: 46 ROMs).
+
+**Through n64-python's board** (a worktree of n64-python branch `krom-cp1`, from `krom-cp0`
+`1262b97`, with this core on `PYTHONPATH`; `validation/run_krom.py --folder CP1` there,
+`KROM_N64` pointing at this repository's `reference/src/krom-n64`): the cartridge's own
+6102 IPL3 on this core (Status 0x34000000 at the entry: CU1 and FR set), then the program.
+The PASS/FAIL programs are judged as rung 1's (no red result cell, the picture's verdict
+text); COP1FullMode and the 16 FPUCompare programs print tables of values (FCR31 after each
+compare, coloured by C), so their verdict is the whole screen against the picture. No
+launcher state is applied (these programs judge no CP0 value).
+
+**MAME 0.285 register lockstep** (`validation/run_cputest.py --folder CP1 -- --resync`,
+`compare_regs.py --rung3`, `mame_trace.py --cp1`): rung 1's fields plus FPR0-FPR31 (as
+64-bit patterns) and FCR31 (MAME's `CCR31`) before every instruction, from the cartridge
+entry to the final loop. MAME's FPU runs on its host's floats: a detector.
+
+| Class | MAME 0.285 (OBSERVED) | The core, and why |
+| --- | --- | --- |
+| FCR31 after an FPU operation | leaves the Cause and Flag bits as they were (an inexact ADD.D, a compare against a NaN: FCR31 unchanged but C) | sets them: UM 7.2.4, Table 8-2; krom's FPUCompare pictures show 0x00010040 (V cause and flag) after C.LT.S against 0x7FBFFFFF, and the board's screens match them pixel for pixel |
+| a 32-bit result (S or W) | keeps fd's upper word | clears it: nemu64-test UpperBitsOf32BitOperationFull (decision 22); krom's programs store the low word (SWC1), so their pictures cannot tell |
+
+Both classes are differences in state krom's PASS/FAIL programs do not print; in the first
+the FPUCompare pictures side with the core. CP1TIMINGNTSC is classified with rung 5 on the
+board (instructions per VI line: the I-cache, the board's bus costs and the FPU latencies),
+as CPUTIMINGNTSC was at rung 1; in the lockstep it runs as a register program (its VI
+reads served from MAME).
 
 ## What no judge decides
 

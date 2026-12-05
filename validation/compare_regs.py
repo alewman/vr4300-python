@@ -91,6 +91,27 @@ def use_rung2() -> None:
         RUNG2 = True
 
 
+#: --rung3: the FPU's fields (scripts/mame_trace.py --cp1), after rung 1's: FPR0-FPR31 and
+#: FCR31. Set by use_rung3.
+FPU = -1
+RUNG3 = False
+
+
+def use_rung3() -> None:
+    """Rung 3's lockstep (docs/validation.md, "Rung 3 results"): the 32 FPU registers (64-bit
+    patterns) and FCR31 are compared after every instruction, besides rung 1's fields.
+    MAME's FPU is a detector (tier 5): its arithmetic runs on the host's floats."""
+    global NAMES, WIDTH, COMPARED, RUNG3, FPU
+    if RUNG2:
+        raise SystemExit("--rung3 runs with rung 1's fields, not --rung2's")
+    if not RUNG3:
+        FPU = WIDTH
+        NAMES = NAMES + [f"f{n}" for n in range(32)] + ["FCR31"]
+        WIDTH = len(NAMES)
+        COMPARED = WIDTH
+        RUNG3 = True
+
+
 #: Loads whose rt shows the loaded value on the next line: primary opcode -> bytes.
 #: VI_V_CURRENT (n64brew: Video Interface, tier 3): the half-line the krom programs poll.
 VI_V_CURRENT = 0x04400010
@@ -150,7 +171,7 @@ def replay(path: Path):
 
 def live(
     rom: Path, workdir: Path, frames: int, seconds: int, rung2: bool = False,
-    launcher: bool = False,
+    launcher: bool = False, rung3: bool = False,
 ):  # fmt: skip
     """Run MAME now and read its trace through a FIFO (nothing of it is written to disk)."""
     workdir.mkdir(parents=True, exist_ok=True)
@@ -164,6 +185,7 @@ def live(
             "--regs-to-trace", "--frames", str(frames), "--seconds", str(seconds), "--max-mb",
             "100000", "--out", str(workdir),
             *(["--cp0x"] if rung2 else []), *(["--launcher"] if launcher else []),
+            *(["--cp1"] if rung3 else []),
         ],
         start_new_session=True,
         stdout=subprocess.DEVNULL,
@@ -255,6 +277,23 @@ def classify(
     if RUNG2 and diff == {CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0xB0000000 == 0:
         if before[SR] & 2 and core[CAUSE] >> 31 == before[CAUSE] >> 31 != mame[CAUSE] >> 31:
             return BD_KEPT
+    if RUNG3 and diff == {FPU + 32} and primary == 0x11:
+        fcr31 = FPU + 32
+        unchanged = (mame[fcr31] ^ before[fcr31]) & FCR31_STATUS == 0
+        if unchanged and (core[fcr31] ^ mame[fcr31]) & ~FCR31_STATUS == 0:
+            return MAME_NO_FCR31
+    if RUNG3 and primary == 0x11 and single_result(op):
+        fd = FPU + sa
+        rest = diff - {fd, FPU + 32}
+        fcr31 = FPU + 32
+        if fcr31 in diff and (
+            (mame[fcr31] ^ before[fcr31]) & FCR31_STATUS
+            or (core[fcr31] ^ mame[fcr31]) & ~FCR31_STATUS
+        ):
+            rest.add(fcr31)  # not MAME's untouched Cause/Flag bits: leave it unclassified
+        if fd in diff and not rest and (core[fd] ^ mame[fd]) & M32 == 0:
+            if core[fd] >> 32 == 0 and mame[fd] >> 32 == before[fd] >> 32:
+                return MAME_UPPER_WORD
     sc = primary in (0x38, 0x3C)
     if sc and linked and diff == {rt} and (mame[rt], core[rt]) == (0, 1):  # SC, SCD
         return SC_FAILS
@@ -330,6 +369,40 @@ BD_KEPT = (
 )
 
 
+#: Rung 3 (OBSERVED, MAME 0.285): MAME's FPU leaves FCR31's Cause and Flag bits as they were
+#: after an operation (krom's CP1ADD: ADD.D of inexact operands, FCR31 0 after it); the core
+#: sets them as UM 7.2.4 and Table 8-2 say and krom's FPUCompare pictures show (FCR31
+#: 0x00010040 after C.LT.S against a NaN).
+FCR31_STATUS = 0x0003F07C
+MAME_NO_FCR31 = (
+    "FCR31 after an FPU operation: MAME leaves the Cause and Flag bits as they were, the core "
+    "sets them (UM 7.2.4, Table 8-2; krom's FPUCompare pictures)"
+)
+
+
+#: Rung 3 (OBSERVED, MAME 0.285): an instruction with a 32-bit result (S or W) leaves the
+#: upper word of fd as it was in MAME; the core clears it, as nemu64-test
+#: UpperBitsOf32BitOperationFull expects from hardware (TEST ROM; decision 22). krom's
+#: programs store the result with SWC1 (the low word), so their pictures cannot tell.
+MAME_UPPER_WORD = (
+    "a 32-bit FPU result: MAME keeps fd's upper word, the core clears it (nemu64-test "
+    "UpperBitsOf32BitOperationFull; decision 22)"
+)
+
+
+def single_result(op: int) -> bool:
+    """A COP1 computational or conversion instruction whose result is 32 bits (S or W)
+    and is not MOV.S (which copies all 64 bits): fmt S with a function other than MOV,
+    CVT.D, CVT.L and the .L roundings and the compares; CVT.S and CVT.W and the .W
+    roundings from any format."""
+    fmt, funct = (op >> 21) & 31, op & 63
+    if fmt not in (16, 17, 20, 21) or funct >= 0x30:
+        return False
+    if funct in (0x20, 0x24) or 0x0C <= funct <= 0x0F:  # CVT.S, CVT.W, ROUND..FLOOR.W
+        return True
+    return fmt == 16 and funct <= 7 and funct != 6
+
+
 #: Why a trace may end early without a fault of the core's (OBSERVED 2026-12-04, MAME 0.285):
 #: MAME's process ends at the DIV (or DDIV) of the most negative value by -1, the one
 #: quotient that overflows; the trace stops with that instruction's line.
@@ -363,6 +436,8 @@ def core_values(core: VR4300) -> list[int]:
         # registers print as 32-bit values, as EPC does); Count and Random not compared
         values += [cp0[13], sext32(cp0[8]), sext32(cp0[10])]
         values += [cp0[0], cp0[5], cp0[2], cp0[3], cp0[6], cp0[11], cp0[9], cp0[1]]
+    if RUNG3:
+        values += [*core.fpr, core.fcr31]
     return values
 
 
@@ -389,6 +464,9 @@ def take(core: VR4300, line: list[int]) -> None:
         for field, number in CP0_OF.items():
             core.cp0[number] = line[field]
         core.cp0[8], core.cp0[10] = sext32(line[BADVADDR]), sext32(line[ENTRYHI])
+    if RUNG3:
+        core.fpr[:] = line[FPU : FPU + 32]
+        core.fcr31 = line[FPU + 32]
 
 
 class Lockstep:
@@ -618,6 +696,9 @@ def main() -> int:
     parser.add_argument(
         "--launcher", action="store_true", help="--live: MAME gets krom's launcher state"
     )
+    parser.add_argument(
+        "--rung3", action="store_true", help="compare the FPRs and FCR31 too (use_rung3)"
+    )
     parser.add_argument("--show", type=int, default=5, help="divergences to print")
     parser.add_argument("--limit", type=int, help="stop after this many lines")
     args = parser.parse_args()
@@ -625,6 +706,8 @@ def main() -> int:
         parser.error("give one of --live, --trace, --mame-log")
     if args.rung2:
         use_rung2()
+    if args.rung3:
+        use_rung3()
     data, entry = read_rom(args.rom)
     loop = args.loop
     if loop is None:
@@ -636,7 +719,9 @@ def main() -> int:
         if not os.environ.get("MAME_ROMPATH"):
             raise SystemExit("set MAME_ROMPATH to the folder holding MAME's n64.zip")
         work = args.work or ROOT / "tests" / "mame_traces" / f"live-{args.rom.stem}-{os.getpid()}"
-        lines = live(args.rom, work, args.frames, args.seconds, args.rung2, args.launcher)
+        lines = live(
+            args.rom, work, args.frames, args.seconds, args.rung2, args.launcher, args.rung3
+        )
     elif args.mame_log:
         lines = parse_mame(args.mame_log.open(encoding="latin-1"))
     else:

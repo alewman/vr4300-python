@@ -11,7 +11,7 @@ Phase 0's record; this file is the current status.
 - **settled**: answered by a family rule or a later decision, cited.
 - **Aubrey**: a policy question only Aubrey answers; the build proceeds on the stated fallback.
 
-Counts (decisions 1-7): 5 taken (provisional), 1 settled, 1 Aubrey; rung 2 added 13 taken (provisional), rows 8-20.
+Counts (decisions 1-7): 5 taken (provisional), 1 settled, 1 Aubrey; rung 2 added 13 taken (provisional), rows 8-20; rung 3 added 12 taken (provisional), rows 21-32.
 
 | # | Decision | Status | What the build does |
 | --- | --- | --- | --- |
@@ -44,3 +44,25 @@ account.
 | 18 | The Watch exception is not raised while EXL is set ("postponed" read as dropped) | HYPOTHESIS on DOC (UM 6.4.17) | a judge of a watched access inside a handler |
 | 19 | Two matching TLB entries: the lowest index wins; Status.TS never set | HYPOTHESIS (U7) | nemu64-test `tlb` |
 | 20 | CFC0/CTC0 do nothing; BC0F/BC0T/BC0FL/BC0TL not built (raise "later rung") | TEST ROM: nemu64-test exception_instructions (CFC0/CTC0 inert, BC0 "never taken") | era3-28 or a later rung builds BC0 when a judge needs it |
+
+## Rung 3 (era3-27, 2026-12-04): CP1, all taken (provisional)
+
+Taken under the same rule; docs/fpu.md has the account. Decided in advance by the brief:
+FCR0 reads 0x0B00 (n64brew, OBSERVED); rung 3 is functional (FPU latencies are rung 5's);
+where krom's photo and MAME disagree, the photo wins and MAME's difference is a named
+class.
+
+| # | Decision | Evidence | What would change it |
+| --- | --- | --- | --- |
+| 21 | With Status.FR = 0 the computational instructions ignore bit 0 of fs only; ft and fd are used as numbered (the loads, stores and moves follow the R4000 pairing: odd = the even register's high word) | DOC for the pairing (UM 7.2.1, LDC1 p.590); the computational case is "undefined" in UM 7.5.3: TEST ROM nemu64-test UpperBitsOf32BitOperationHalf, ComparisonInHalfModeWithOddRegisters; n64brew Full Mode vs Half Mode (OBSERVED); krom COP1FullMode (the moves) | nemu64-test `full_vs_half_mode` failing on it (era3-28) |
+| 22 | An S or W result clears fd's upper word; LWC1/MTC1 keep it; MOV.S copies all 64 bits | TEST ROM: nemu64-test UpperBitsOf32BitOperationFull; MAME 0.285 keeps the upper word (classified) | the same nemu64-test group |
+| 23 | A denormal or quiet-NaN source raises E; a signalling NaN gives V and the FPU's qNaN 0x7FBFFFFF / 0x7FF7FFFF_FFFFFFFF; the fraction's MSB set means signalling | DOC: UM 7.3, 8.2.3, 8.2.7, Table 8-2; the qNaN pattern and the mixed cases: n64brew (OBSERVED), nemu64-test | nemu64-test `cop1` (era3-28) |
+| 24 | Underflow is detected after rounding (exponent unbounded); with FS = 1 and the U and I enables clear the result is Table 7-2's flush value with U and I; otherwise E; a denormal result is never produced | DOC: UM 8.2.6, 8.2.7, Tables 7-2, 8-2; TEST ROM: nemu64-test DIV.S flush rows | a nemu64-test row at the rounding edge (`test_a_result_rounded_up_to_the_smallest_normal_is_not_an_underflow` is our reading) |
+| 25 | Conversions to W and L raise E for every NaN, an infinity, a denormal and a rounded result outside W's -2^31..2^31-1 or L's -(2^53-1)..2^53-1 | DOC: UM 8.2.7 "Restrictions" (the instruction pages say V and 2^63-1: the chapter-8 restriction is followed); the ranges TEST ROM nemu64-test CVT.W/CVT.L rows; the L bound's symmetry HYPOTHESIS on two rows | nemu64-test `cop1` |
+| 26 | CVT.S.L and CVT.D.L raise E for a long outside -2^55..2^55-1 | DOC: UM 7.5.2 p.224; TEST ROM nemu64-test CVT.D.fmt rows | nemu64-test `cop1` |
+| 27 | Every compare replaces the Cause field (V or nothing), as the computational instructions do; MOV alone leaves FCR31 | UM 7.2.4's list ("all conversion, computational (except MOV.fmt), CTC1, reserved, and unimplemented") does not name the compares; n64brew and nemu64-test ("all FPU operations with the exception of MOV.S and MOV.D clear the cause bits") do: TEST ROM; krom's FPUCompare pictures show V set after a compare, not whether an earlier cause is cleared | a judge reading Cause after a compare that follows an inexact operation |
+| 28 | CTC1 to FCR31 takes the Floating-Point exception at the CTC1 (EPC = the CTC1, FCR31 written) when a new Cause bit meets its Enable, or E is set | DOC UM 7.2.4; TEST ROM nemu64-test FireExceptionViaCTC1, FireUnimplementedExceptionViaCTC1 | nemu64-test |
+| 29 | CFC1 of FCR1-FCR30 reads 0; CTC1 to FCR0 or FCR1-FCR30 is ignored | HYPOTHESIS for the reads (nemu64-test: FCR1 "returns random garbage", untested); TEST ROM nemu64-test CFC1CTC1_0 for the FCR0 write | a judge of CFC1 1-30 |
+| 30 | FCR0 reads 0x0B00 | decided in advance (n64brew, OBSERVED on retail units); nemu64-test CFC1CTC1_0 expects 0xA00 (TEST ROM): two tier-3 sources disagree | nemu64-test's run on the board (era3-28): if it fails there, the machine row (PRId revision) decides |
+| 31 | Exact zero results: +0, or -0 rounding toward minus infinity; sqrt(-0) = -0 | IEEE 754 (UM p.47: "fully conforms ... with system software"); HYPOTHESIS for this chip | nemu64-test `cop1` zero rows |
+| 32 | An LWC1/LDC1 that raises an exception leaves its FPU register (both words of an FR = 0 pair); an FPU operation whose exception is taken writes no register and only FCR31's Cause bits | DOC for the operation (UM 7.2.4, 8.2.2-8.2.7: "the Destination register is not modified"); the load by analogy with rung 2's rt rule (UM 6.4: the instruction is restarted at EPC): HYPOTHESIS | a judge reading the FPR after a faulting LWC1 |
