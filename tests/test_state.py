@@ -17,8 +17,10 @@ SYNC, NOP = 0x0000000F, 0x00000000
 
 #: Attributes of the chip that are not state: its wiring and configuration, the step's
 #: per-instruction scratch (``nullify`` and ``return_target`` are cleared before every
-#: handler) and the dispatch.
-NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "_handlers"}
+#: handler; ``exc_refill`` and ``exc_ce`` are set with an exception and cleared by its
+#: entry in the same step) and the dispatch.
+NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "_handlers",
+             "exc_refill", "exc_ce"}  # fmt: skip
 
 
 def test_every_attribute_is_in_the_snapshot_or_declared_not_state():
@@ -39,8 +41,6 @@ def test_cold_reset_as_the_manual_says():
     assert chip.cp0[CP0_PRID] == 0x0B22 and chip.fcr0 == 0x0B00
     assert VR4300(RamSysAD(), ratio=2).cp0[CP0_CONFIG] >> 28 == 0
     assert VR4300(RamSysAD(), prid=0x0B10).cp0[CP0_PRID] == 0x0B10
-    with pytest.raises(NotImplementedError):
-        chip.reset(cold=False)
 
 
 def test_a_snapshot_round_trips_through_json_and_continues_identically():
@@ -79,16 +79,19 @@ def test_a_branch_target_is_taken_after_the_delay_slot():
     assert core.pc == 0xFFFFFFFF80001000
 
 
-def test_unbuilt_handlers_and_exception_entry_say_their_rung():
-    core, _ = make([0x42000001])  # TLBR: rung 2
+def test_unbuilt_handlers_say_their_rung_and_exceptions_are_taken():
+    core, _ = make([0xC4000000])  # LWC1: rung 3
+    core.cp0[CP0_STATUS] |= 1 << 29  # CU1
     with pytest.raises(NotImplementedError, match="later rung"):
         core.step()
-    core, _ = make([0x0000000E])  # SPECIAL 0Eh: reserved -> RI -> exception entry, rung 2
-    with pytest.raises(NotImplementedError, match="ExcCode 10"):
-        core.step()
-    core, _ = make([NOP], at=0x00001000)
-    with pytest.raises(NotImplementedError, match="TLB"):
-        core.step()  # kuseg is mapped
+    core, _ = make([0x0000000E])  # SPECIAL 0Eh: reserved -> RI, taken (rung 2)
+    core.step()
+    assert (core.cp0[13] >> 2) & 31 == 10 and core.pc == 0xFFFFFFFFBFC00380
+    core, _ = make([NOP], at=0x80001000)
+    core.cp0[CP0_STATUS] = 0  # ERL clear: kuseg is mapped
+    core.set_pc(0x00010000)  # (the zeroed TLB maps VPN2 0, ASID 0: invalid entries)
+    core.step()  # no entry matches: a TLB miss on the fetch, at the refill vector
+    assert (core.cp0[13] >> 2) & 31 == 2 and core.pc == 0xFFFFFFFF80000000
 
 
 def test_an_unimplemented_fpu_cell_sets_cause_e_and_raises_fpe():
@@ -96,8 +99,8 @@ def test_an_unimplemented_fpu_cell_sets_cause_e_and_raises_fpe():
     core, _ = make([0x46000010])  # COP1 fmt S, function 10h: gamma
     core.cp0[CP0_STATUS] |= 1 << 29  # CU1
     core.fcr31 = 0x3F << 12  # stale cause bits are cleared first
-    with pytest.raises(NotImplementedError, match="ExcCode 15"):
-        core.step()
+    core.step()
+    assert (core.cp0[13] >> 2) & 31 == 15
     assert core.fcr31 == 1 << 17
 
 
@@ -107,4 +110,6 @@ def test_phi_cells_do_nothing():
     core.step()
     after = core.snapshot()
     assert after.pc == before.pc + 4 and after.exc_code == -1
-    assert after.gpr == before.gpr and after.cp0 == before.cp0
+    # Random (1) steps and Count (9) advances; nothing else changes
+    assert after.gpr == before.gpr
+    assert after.cp0[2:9] + after.cp0[10:] == before.cp0[2:9] + before.cp0[10:]

@@ -49,6 +49,9 @@ REGISTERS = (
 #: --cp0: the CP0 registers rung 1's lockstep also compares (MAME's symbol names: SR is
 #: Status; ErrorEPC has no symbol in MAME 0.285).
 CP0_FIELDS = "SR,LLAddr,EPC"
+#: --cp0x (rung 2): the other CP0 registers MAME 0.285 names (Context, XContext, ErrorEPC,
+#: Config, WatchLo/Hi and TagLo/Hi have no symbol there), after CP0_FIELDS.
+CP0X_FIELDS = "Cause,BadVAddr,EntryHi,Index,PageMask,EntryLo0,EntryLo1,Wired,Compare,Count,Random"
 
 
 def lua_script(
@@ -59,12 +62,15 @@ def lua_script(
     regs: bool = True,
     cp0: bool = False,
     to_trace: bool = False,
+    cp0x: bool = False,
 ) -> str:
     # The RSP's symbols are R1-R31 (and V0-V31, 128 bits wide, not printable here).
     rsp = ",".join(f"R{n}" for n in range(1, 32))
     fields = f"pc,{REGISTERS},hi,lo" if cpu == "maincpu" else f"pc,{rsp}"
     if cp0 and cpu == "maincpu":
         fields += f",{CP0_FIELDS}"
+        if cp0x:
+            fields += f",{CP0X_FIELDS}"
     count = fields.count(",") + 1
     fmt = " ".join(["T"] + ["%X"] * count + ["%d"])
     # --opcode: a dword read of the program space at the PC, masked to MAME's 32-bit
@@ -128,6 +134,9 @@ def main() -> int:
         "--cp0", action="store_true", help=f"add {CP0_FIELDS} to each register line (rung 1)"
     )
     parser.add_argument(
+        "--cp0x", action="store_true", help=f"with --cp0, also add {CP0X_FIELDS} (rung 2)"
+    )
+    parser.add_argument(
         "--regs-to-trace",
         action="store_true",
         help="write the register lines into T.trace (which may be a FIFO), not error.log",
@@ -170,6 +179,7 @@ def main() -> int:
             not args.no_regs,
             args.cp0,
             args.regs_to_trace,
+            args.cp0x,
         ),
         encoding="utf-8",
     )

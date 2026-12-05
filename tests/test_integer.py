@@ -83,9 +83,10 @@ def test_immediates_sign_or_zero_extend():
 def test_add_overflow_raises_and_leaves_rd():
     core, _ = make([r(0x20, A0, A1, T0)])
     core.gpr[A0], core.gpr[A1], core.gpr[T0] = 0x7FFFFFFF, 1, 0x55
-    with pytest.raises(NotImplementedError, match="ExcCode 12"):
-        core.step()
+    core.step()  # Integer Overflow (UM 6.4.15): taken at the general vector (BEV set)
     assert core.gpr[T0] == 0x55
+    assert (core.cp0[13] >> 2) & 31 == 12 and core.cp0[14] == 0xFFFFFFFF80001000
+    assert core.pc == 0xFFFFFFFFBFC00380
     core, _ = run([r(0x2C, A0, A1, T0)], a4=0xFFFFFFFF, a5=1)  # DADD: no 64-bit overflow
     assert core.gpr[T0] == 0x100000000
 
@@ -331,7 +332,8 @@ def test_cp0_moves_are_a_register_file():
     mtc0 = (0x10 << 26) | (4 << 21) | (A0 << 16) | (17 << 11)
     mfc0 = (0x10 << 26) | (0 << 21) | (T0 << 16) | (17 << 11)
     core, _ = run([mtc0, mfc0], 2, a4=0xFFFFFFFF)
-    assert core.gpr[T0] == M64 and core.cp0[CP0_LLADDR] == M64
+    # LLAddr holds 32 bits (rung 2: TEST ROM, nemu64-test LLAddrIs32Bit); MFC0 sign-extends
+    assert core.gpr[T0] == M64 and core.cp0[CP0_LLADDR] == 0xFFFFFFFF
 
 
 def test_cache_has_no_effect_without_caches():
@@ -340,9 +342,9 @@ def test_cache_has_no_effect_without_caches():
     words = [i(0x2F, A0, 0x08, 0x10), i(0x2F, A0, 0x19, 0)]  # Index_Store_Tag I; Hit_Inv D
     core, bus = make(words)
     core.gpr[A0] = 0xFFFFFFFF80000000
-    before = list(core.gpr), list(core.cp0)
+    before = list(core.gpr), core.cp0[2:9] + core.cp0[10:]  # Random and Count step
     core.step()
     core.step()
-    assert (list(core.gpr), list(core.cp0)) == before
+    assert (list(core.gpr), core.cp0[2:9] + core.cp0[10:]) == before
     assert core.pc == 0xFFFFFFFF80001008
     assert [entry for entry in bus.log if entry[4] != 0] == []  # only the two fetches

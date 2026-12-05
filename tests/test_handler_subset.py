@@ -57,8 +57,10 @@ BUS = {"_read8": 1, "_read16": 1, "_read32": 1, "_read64": 1,
        "_write_part": 1}  # fmt: skip
 #: The control primitives, none a data access: the exception primitive (records the
 #: ExcCode; step() takes it after the handler), and from rung 1 CP0 as a register file
-#: (``_cp0_read``, ``_cp0_write``) and LL's LLAddr (``_set_lladdr``).
-CONTROL = {"_exception": 0, "_cp0_read": 0, "_cp0_write": 0, "_set_lladdr": 0}
+#: (``_cp0_read``, ``_cp0_write``) and LL's LLAddr (``_set_lladdr``); from rung 2 the TLB
+#: operations' primitives (``_tlb_read``, ``_tlb_write``, ``_tlb_probe``).
+CONTROL = {"_exception": 0, "_cp0_read": 0, "_cp0_write": 0, "_set_lladdr": 0,
+           "_tlb_read": 0, "_tlb_write": 0, "_tlb_probe": 0}  # fmt: skip
 #: Methods the handlers share, linted with the same rules as the handlers (none yet).
 HELPERS: frozenset[str] = frozenset()
 BUILTINS = frozenset({"int", "bool"})
@@ -85,6 +87,9 @@ _SYSTEM = {f.handler for f in all_forms() if f.family == "system"}
 CALL_OWNERS = {
     "_cp0_read": _SYSTEM,
     "_cp0_write": _SYSTEM,
+    "_tlb_read": {"_op_tlbr"},
+    "_tlb_write": {"_op_tlbwi", "_op_tlbwr"},
+    "_tlb_probe": {"_op_tlbp"},
     "_set_lladdr": {"_op_ll", "_op_lld"},
 }
 

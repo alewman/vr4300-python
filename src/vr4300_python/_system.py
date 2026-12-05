@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 """System handlers: the figure's reserved cells, SYNC (rung 0); the CP0 moves and ERET
-(rung 1, as a register file); CACHE, the TLB operations and COP2 later.
+(rung 1); CFC0/CTC0 and the TLB operations (rung 2); CACHE without caches; COP2 later.
 
-At rung 1 CP0 is a register file only (era3-05, decisions taken in advance): MFC0/MTC0
-and DMFC0/DMTC0 reach it through the primitives ``_cp0_read`` and ``_cp0_write``
-(cpu.py), which hold no side effects yet: Count, Compare, Random, Cause.IP, the
-writable-bit masks and the hazards are rung 2's, in those two primitives. ERET is built
-here because krom's LL_LLD_SC_SCD test runs one; exception entry is not.
+MFC0/MTC0 and DMFC0/DMTC0 reach CP0 through the primitives ``_cp0_read`` and
+``_cp0_write``, the TLB operations through ``_tlb_read``, ``_tlb_write`` and
+``_tlb_probe`` (cp0.py, rung 2): each register's writable bits and side effects (Count,
+Compare, Random, Wired, Cause.IP, the reserved registers' latch) live there, not here.
+The hazards (UM chapter 19) are rung 6's.
 
 Every handler keeps to docs/handler-subset.md (checked by tests/test_handler_subset.py).
 """
@@ -16,7 +16,7 @@ from ._bits import sext32
 #: Cause.ExcCode values (UM Table 6-2, p.172; DOC).
 EXC_RI = 10
 #: CP0 register numbers (UM Table 1-2, p.46; DOC).
-CP0_STATUS, CP0_EPC, CP0_ERROREPC = 12, 14, 30
+CP0_INDEX, CP0_RANDOM, CP0_STATUS, CP0_EPC, CP0_ERROREPC = 0, 1, 12, 14, 30
 #: Status.EXL and Status.ERL (UM Figure 6-5, p.165; DOC).
 STATUS_EXL, STATUS_ERL = 1 << 1, 1 << 2
 
@@ -70,15 +70,43 @@ class System:
         self.gpr[(op >> 16) & 31] = self._cp0_read((op >> 11) & 31)
 
     def _op_mtc0(self, op):
-        """MTC0 rt, rd (UM p.474): bits 31-0 of rt to CP0 register rd. Kept sign-extended,
-        so a 64-bit register written in 32-bit mode (EPC, ErrorEPC) holds a 32-bit
-        address the way a 32-bit program means it: HYPOTHESIS, rung 2 gives each register
-        its own width and writable bits."""
-        self._cp0_write((op >> 11) & 31, sext32(self.gpr[(op >> 16) & 31]))
+        """MTC0 rt, rd (UM p.474: "bits 31-0 of rt"). On the VR4300 all 64 bits of rt
+        reach a 64-bit register, as DMTC0 (TEST ROM: nemu64-test cop0
+        ``ContextMixedBitWriting``, ``XContextMaskingMixed``, ``ExceptPCNoMasking``: an
+        MTC0 of a value that is not sign-extended reads back whole); a 32-bit register
+        keeps its low 32 bits (cp0.py)."""
+        self._cp0_write((op >> 11) & 31, self.gpr[(op >> 16) & 31])
 
     def _op_dmtc0(self, op):
         """DMTC0 rt, rd (UM p.420): all 64 bits of rt to CP0 register rd."""
         self._cp0_write((op >> 11) & 31, self.gpr[(op >> 16) & 31])
+
+    def _op_cfc0(self, op):
+        """CFC0 rt, rd (UM p.406: "not valid for CP0"). No effect and no exception (TEST
+        ROM: nemu64-test exception_instructions ``COP0_RECOGNISED_RS``: CFC0 and CTC0
+        "simply do nothing"); rt keeps its value (HYPOTHESIS: the test reads no rt)."""
+
+    def _op_ctc0(self, op):
+        """CTC0 rt, rd (UM p.408: "not valid for CP0"). No effect, no exception (as CFC0)."""
+
+    # -- the TLB operations (UM 5.4.11, p.158; pages 532-535) ---------------------------
+
+    def _op_tlbr(self, op):
+        """TLBR (UM p.533): the entry Index names (bits 4-0; bit 5 ignored, UM 5.4.1)
+        into PageMask, EntryHi, EntryLo0 and EntryLo1."""
+        self._tlb_read(self._cp0_read(CP0_INDEX) & 31)
+
+    def _op_tlbwi(self, op):
+        """TLBWI (UM p.534): PageMask, EntryHi, EntryLo0/1 into the entry Index names."""
+        self._tlb_write(self._cp0_read(CP0_INDEX) & 31)
+
+    def _op_tlbwr(self, op):
+        """TLBWR (UM p.535): ... into the entry Random names (bits 4-0, UM 5.4.2)."""
+        self._tlb_write(self._cp0_read(CP0_RANDOM) & 31)
+
+    def _op_tlbp(self, op):
+        """TLBP (UM p.532): Index takes the entry that matches EntryHi, or P alone."""
+        self._tlb_probe()
 
     def _op_eret(self, op):
         """ERET (UM p.434): back to ErrorEPC (clearing Status.ERL) when ERL is set, else

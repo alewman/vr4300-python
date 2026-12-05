@@ -3,11 +3,11 @@
 
 Rung 0 (docs/status.md): the register file and its snapshot, reset as UM 6.4.4 says, the
 decode and dispatch, the checks the figure's marks ask for, and the bus methods over the
-SysAD protocol (``bus.py``) for the unmapped segments. Rung 1: the integer handlers
-(``_arith.py`` ... ``_loadstore.py``), CP0 as a register file (``_cp0_read``,
-``_cp0_write``), the LLAddr primitive, partial stores and ERET's return. Not yet:
-exception entry and the TLB (rung 2), the FPU (rung 3), the caches and write buffer (rung
-4), stall timing (rung 5). Where the step meets one of those it raises
+SysAD protocol (``bus.py``). Rung 1: the integer handlers (``_arith.py`` ...
+``_loadstore.py``), the LLAddr primitive, partial stores and ERET's return. Rung 2: CP0's
+registers, the TLB and translation, exception entry, interrupts, NMI and soft reset
+(``cp0.py``), and the step that takes them. Not yet: the FPU (rung 3), the caches and
+write buffer (rung 4), stall timing (rung 5). Where the step meets one of those it raises
 ``NotImplementedError`` naming the rung, rather than guess.
 
 Time is counted in half-PClocks (decision 1). Every instruction costs one PCycle (two
@@ -29,13 +29,15 @@ from ._shift import Shift
 from ._system import System
 from ._trap import Trap
 from .bus import FETCH, LOAD, STORE, SysAD, sclocks_to_half_pclocks
+from .cp0 import CP0
 from .state import ChipState
 
 #: Cause.ExcCode values (UM Table 6-2, p.172; DOC).
-EXC_ADEL, EXC_ADES, EXC_RI, EXC_CPU, EXC_FPE = 4, 5, 10, 11, 15
+EXC_INT, EXC_ADEL, EXC_ADES, EXC_RI, EXC_CPU, EXC_FPE = 0, 4, 5, 10, 11, 15
 
 #: CP0 register numbers (UM Table 1-2, p.46).
-CP0_RANDOM, CP0_STATUS, CP0_PRID, CP0_CONFIG, CP0_LLADDR = 1, 12, 15, 16, 17
+CP0_RANDOM, CP0_WIRED, CP0_STATUS, CP0_CAUSE = 1, 6, 12, 13
+CP0_PRID, CP0_CONFIG, CP0_LLADDR, CP0_WATCHLO = 15, 16, 17, 18
 
 # Status register fields (UM 6.3.5, Figures 6-5 and 6-6, p.165-166; DOC).
 STATUS_IE, STATUS_EXL, STATUS_ERL = 1 << 0, 1 << 1, 1 << 2
@@ -60,8 +62,6 @@ CONFIG_BE = 1 << 15
 #: FCR0 0x0B00 (n64brew: VR4300 > Revision Identifiers, pinned revision; OBSERVED by the
 #: wiki's authors on retail units, tier 3). A machine-row parameter.
 PRID_LATE, PRID_EARLY, FCR0_N64 = 0x0B22, 0x0B10, 0x0B00
-
-KSEG0, KSEG1, KSEG2 = 0xFFFFFFFF80000000, 0xFFFFFFFFA0000000, 0xFFFFFFFFC0000000
 
 
 def gate(form: Form, status: int) -> tuple[int, int]:
@@ -98,11 +98,13 @@ def _coprocessor(form: Form) -> int:
     return -1
 
 
-class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
+class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, CP0):
     """The NEC VR4300 as the N64 uses it: big-endian, a SysAD bus, half-PClock time.
 
     ``bus`` answers the core's SysAD requests (``bus.SysAD``); ``ratio`` is the
     MasterClock:PClock ratio (1.5 on the N64); ``prid`` the PRId value (a revision row).
+    The board drives the interrupt pins (``set_interrupt_pins``), NMI (``nmi``) and the
+    resets (``reset``): cp0.py.
     """
 
     def __init__(self, bus: SysAD, *, ratio: float = 1.5, prid: int = PRID_LATE) -> None:
@@ -117,10 +119,15 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
         self.return_target = -1
         self.ll_bit = 0
         self.cp0 = [0] * 32
+        self.cp0_latch = 0
+        self.tlb = [0] * 160
+        self.nmi_pending = 0
         self.fpr = [0] * 32
         self.fcr0 = FCR0_N64
         self.fcr31 = 0
         self.exc_code = -1
+        self.exc_refill = 0
+        self.exc_ce = 0
         self.time = 0
         self._handlers = {
             name: getattr(self, name)
@@ -135,11 +142,15 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
         """The Cold Reset exception (UM 6.4.4, p.183; DOC): "the contents of all registers
         in the CPU are undefined" except Status (TS, SR, RP cleared; ERL, BEV set), Config
         (EP cleared; BE set; EC from the DivMode pins) and Random (31); the PC goes to the
-        reset vector. The undefined registers are set to 0 here: HYPOTHESIS, no judge can
-        see them (the PIF ROM's IPL1 writes what it uses). Soft reset (``cold=False``,
-        UM 6.4.5: SR set, the rest as it was) is rung 2's."""
+        reset vector. The undefined registers (and the TLB) are set to 0 here: HYPOTHESIS,
+        no judge sees them on a cold boot (krom's pictures show the state a launcher left,
+        validation.md). ``cold=False`` is the Soft Reset exception (UM 6.4.5): at once,
+        every register kept but ErrorEPC (when ERL was clear) and Status's TS, RP, ERL, SR
+        and BEV (cp0.py ``_enter_error``)."""
         if not cold:
-            raise NotImplementedError("soft reset and NMI: rung 2")
+            self._enter_error(self.pc, False, True)
+            self.nmi_pending = 0
+            return
         self.gpr[:] = [0] * 32
         self.hi = self.lo = 0
         self.delay_target = -1
@@ -149,15 +160,20 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
         self.cp0[CP0_CONFIG] = (CONFIG_EC[self.ratio] << 28) | CONFIG_FIXED | CONFIG_BE
         self.cp0[CP0_RANDOM] = 31
         self.cp0[CP0_PRID] = self.prid
+        self.cp0_latch = 0
+        self.tlb[:] = [0] * 160
+        self.nmi_pending = 0
         self.fpr[:] = [0] * 32
         self.fcr31 = 0
         self.exc_code = -1
+        self.exc_refill = self.exc_ce = 0
         self.pc = RESET_VECTOR
 
     def snapshot(self) -> ChipState:
         return ChipState(
             gpr=tuple(self.gpr), hi=self.hi, lo=self.lo, pc=self.pc,
             delay_target=self.delay_target, ll_bit=self.ll_bit, cp0=tuple(self.cp0),
+            cp0_latch=self.cp0_latch, tlb=tuple(self.tlb), nmi_pending=self.nmi_pending,
             fpr=tuple(self.fpr), fcr0=self.fcr0, fcr31=self.fcr31, exc_code=self.exc_code,
             time=self.time,
         )  # fmt: skip
@@ -168,6 +184,9 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
         self.hi, self.lo, self.pc = state.hi, state.lo, state.pc
         self.delay_target, self.ll_bit = state.delay_target, state.ll_bit
         self.cp0[:] = state.cp0
+        self.cp0_latch = state.cp0_latch
+        self.tlb[:] = state.tlb
+        self.nmi_pending = state.nmi_pending
         self.fpr[:] = state.fpr
         self.fcr0, self.fcr31 = state.fcr0, state.fcr31
         self.exc_code, self.time = state.exc_code, state.time
@@ -175,93 +194,118 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
     # -- the step ----------------------------------------------------------------------
 
     def step(self) -> None:
-        """Run one instruction: fetch, decode, the marks' checks, the handler, then the
-        PC (the delay slot of a taken branch, or a likely branch's nullified slot)."""
+        """Run one instruction: at its boundary an NMI or an enabled interrupt is taken
+        instead (UM 6.4.6, 6.4.18); else fetch, decode, the marks' checks, the handler,
+        then an exception it raised (cp0.py) or the PC (the delay slot of a taken branch,
+        or a likely branch's nullified slot); then the clocks: Random steps (TEST ROM:
+        nemu64-test cop0 ``RandomDecrement``, once per instruction, from 31 down to Wired),
+        Count advances one every two PClocks (UM 6.3.3)."""
         pc = self.pc
-        op = self._fetch(pc)
-        form = decode(op)
         target = self.delay_target
+        cp0 = self.cp0
+        status = cp0[CP0_STATUS]
+        if self.nmi_pending:
+            self.nmi_pending = 0
+            self._enter_error(pc, target >= 0, False)
+            return
+        if cp0[CP0_CAUSE] & status & 0xFF00 and status & 7 == STATUS_IE:
+            # Interrupt Enable: IE set, EXL and ERL clear, the IP bit's IM set (UM p.168).
+            # The instruction at pc does not run; EPC points at it. No time is charged.
+            self.exc_code = EXC_INT
+            self.delay_target = -1
+            self._enter_exception(pc, target >= 0)
+            return
+        start = self.time
         self.delay_target = -1
         self.nullify = 0
         self.return_target = -1
-        code, _z = gate(form, self.cp0[CP0_STATUS])
-        if code >= 0:
-            self._exception(code)
-        else:
-            handler = self._handlers.get(form.handler)
-            if handler is None:
-                raise NotImplementedError(
-                    f"{form.mnemonic or form.marks} ({form.handler}): "
-                    "its handler comes with a later rung"
-                )
-            handler(op)
-        self.gpr[0] = 0  # r0 is hardwired to zero (UM 3.1): writes to it are discarded
+        op = self._fetch(pc)
+        gpr = self.gpr
+        rt = (op >> 16) & 31
+        kept = gpr[rt]
+        if self.exc_code < 0:
+            form = decode(op)
+            code, z = gate(form, status)
+            if code >= 0:
+                self.exc_ce = z if code == EXC_CPU else 0
+                self._exception(code)
+            else:
+                handler = self._handlers.get(form.handler)
+                if handler is None:
+                    raise NotImplementedError(
+                        f"{form.mnemonic or form.marks} ({form.handler}): "
+                        "its handler comes with a later rung"
+                    )
+                handler(op)
         if self.exc_code >= 0:
-            self._take_exception()
-        if self.return_target >= 0:
-            self.pc = self.return_target  # ERET: at once, no delay slot (UM p.434)
-        elif self.nullify:
-            self.pc = (pc + 8) & M64  # a likely branch not taken skips its delay slot
-        elif target >= 0:
-            self.pc = target
+            # An instruction that raises an exception completes no register write: a load
+            # that raises Address Error (or a TLB exception) leaves rt as it was (UM 6.4:
+            # the instruction "caused the exception" and is restarted at EPC). The handlers
+            # run to their end (docs/handler-subset.md), so the step puts rt back; rt is
+            # the only register an excepting instruction writes (loads, SC, LWL/LWR).
+            gpr[rt] = kept
+            gpr[0] = 0
+            self._enter_exception(pc, target >= 0)
         else:
-            self.pc = (pc + 4) & M64
+            gpr[0] = 0  # r0 is hardwired to zero (UM 3.1): writes to it are discarded
+            if self.return_target >= 0:
+                self.pc = self.return_target  # ERET: at once, no delay slot (UM p.434)
+            elif self.nullify:
+                self.pc = (pc + 8) & M64  # a likely branch not taken skips its delay slot
+            elif target >= 0:
+                self.pc = target
+            else:
+                self.pc = (pc + 4) & M64
         self.time += 2
+        random = cp0[CP0_RANDOM]
+        cp0[CP0_RANDOM] = 31 if random == cp0[CP0_WIRED] else (random - 1) & 63
+        ticks = (self.time >> 2) - (start >> 2)
+        if ticks:
+            self._tick_count(ticks)
 
     def _exception(self, code: int) -> None:
         """Raise exception ``code`` from a handler or a bus method; step() takes it after
-        the handler returns (the handler runs to its end, docs/handler-subset.md)."""
+        the handler returns (the handler runs to its end, docs/handler-subset.md). The
+        first raised wins: UM 6.4.3's order is the order the step checks in (fetch, the
+        marks' checks, the handler's own, its data access)."""
         if self.exc_code < 0:
             self.exc_code = code
 
-    def _take_exception(self) -> None:
-        raise NotImplementedError(f"exception entry (ExcCode {self.exc_code}): rung 2")
-
-    # -- CP0 as the handlers reach it (docs/handler-subset.md) --------------------------
-
-    def _cp0_read(self, number: int) -> int:
-        """CP0 register ``number`` as stored. Rung 1: a register file; rung 2 adds what
-        a read does (Count, Random, the reserved-register latch, U16)."""
-        return self.cp0[number]
-
-    def _cp0_write(self, number: int, value: int) -> None:
-        """Write CP0 register ``number``. Rung 1: a register file with no writable-bit
-        masks or side effects (Compare clearing IP7, Status.KSU...): rung 2's."""
-        self.cp0[number] = value & M64
-
     def _set_lladdr(self, vaddr: int) -> None:
         """LL/LLD: LLAddr takes bits 31-4 of the physical address (LL p.452; the
-        ``>> 4`` is tier 3: nemu64-test ll_sc.rs, krom's LL_LLD_SC_SCD). No data access."""
-        self.cp0[CP0_LLADDR] = self._translate(vaddr & M64) >> 4
+        ``>> 4`` is tier 3: nemu64-test ll_sc.rs, krom's LL_LLD_SC_SCD). No data access;
+        nothing when the load raised an exception."""
+        if self.exc_code < 0:
+            paddr = self._translate(vaddr & M64)
+            if paddr >= 0:
+                self.cp0[CP0_LLADDR] = paddr >> 4
 
-    # -- addresses and the bus ---------------------------------------------------------
-
-    def _translate(self, vaddr: int) -> int:
-        """The physical address of ``vaddr`` in the unmapped kernel segments, kseg0 and
-        kseg1 (UM 5.2.4, Kernel mode; DOC): physical = virtual - base. In 32-bit mode addresses are
-        sign-extended 64-bit values (start-here.md). The mapped segments and xkphys come
-        with the TLB (rung 2); kseg0's cache attribute (Config.K0) with the caches (rung 4):
-        until then kseg0 is reached uncached."""
-        if KSEG0 <= vaddr < KSEG2:
-            return vaddr & 0x1FFFFFFF
-        raise NotImplementedError(f"address {vaddr:#018x} is mapped (TLB: rung 2)")
+    # -- the bus -----------------------------------------------------------------------
 
     def _charge(self, sclocks: int) -> None:
         self.time += sclocks_to_half_pclocks(sclocks, self.ratio)
 
     def _fetch(self, vaddr: int) -> int:
+        """The instruction word at ``vaddr``, or 0 with Address Error (a misaligned PC,
+        AdEL with BadVAddr = PC: UM 6.4.7) or a TLB exception raised."""
         if vaddr & 3:
-            raise NotImplementedError("instruction address error: rung 2")
-        value, sclocks = self.bus.read(self._translate(vaddr), 4, FETCH)
+            self._address_error(0, vaddr)
+            return 0
+        paddr = self._translate(vaddr)
+        if paddr < 0:
+            return 0
+        value, sclocks = self.bus.read(paddr, 4, FETCH)
         self._charge(sclocks)
         return value
 
     def _read(self, vaddr: int, size: int) -> int:
         vaddr &= M64
         if vaddr & (size - 1):
-            self._exception(EXC_ADEL)
+            self._address_error(0, vaddr)
             return 0
         paddr = self._translate(vaddr)
+        if paddr < 0 or (self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 0)):
+            return 0
         if size == 8:  # an uncached doubleword is a 2-word block (UM Table 12-5)
             (high, low), sclocks = self.bus.block_read(paddr, 2, LOAD)
             value = (high << 32) | low
@@ -273,9 +317,11 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
     def _write(self, vaddr: int, size: int, value: int) -> None:
         vaddr &= M64
         if vaddr & (size - 1):
-            self._exception(EXC_ADES)
+            self._address_error(1, vaddr)
             return
-        paddr = self._translate(vaddr)
+        paddr = self._translate(vaddr, 1)
+        if paddr < 0 or (self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 1)):
+            return
         if size == 8:
             sclocks = self.bus.block_write(paddr, ((value >> 32) & M32, value & M32), STORE)
         else:
@@ -284,7 +330,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
 
     # The bus methods a handler may call (docs/handler-subset.md): one data access each,
     # zero-extended reads, writes masked to their width. A misaligned address raises
-    # Address Error (AdEL/AdES) and makes no access; the read gives 0.
+    # Address Error (AdEL/AdES), a mapped one may raise a TLB exception, and neither makes
+    # an access; the read gives 0 (and the step keeps rt as it was).
 
     def _read8(self, vaddr: int) -> int:
         return self._read(vaddr, 1)
@@ -313,12 +360,15 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu):
     def _write_part(self, vaddr: int, size: int, value: int) -> None:
         """SWL/SWR/SDL/SDR: store the low ``size`` bytes of ``value`` at ``vaddr``, a run
         that stays inside one aligned doubleword (the handler guarantees it). One data
-        access; no Address Error for alignment. A run inside one word is one single
-        write of 1-4 bytes (UM Table 12-9); a run across both words of the doubleword is
-        two single writes, high word first: HYPOTHESIS (UM chapter 12 names no 5-7 byte
-        transfer; the D-cache, rung 4, takes these stores on cached addresses)."""
+        access; no Address Error for alignment (a TLB exception may be raised). A run
+        inside one word is one single write of 1-4 bytes (UM Table 12-9); a run across
+        both words of the doubleword is two single writes, high word first: HYPOTHESIS
+        (UM chapter 12 names no 5-7 byte transfer; the D-cache, rung 4, takes these
+        stores on cached addresses)."""
         vaddr &= M64
-        paddr = self._translate(vaddr)
+        paddr = self._translate(vaddr, 1)
+        if paddr < 0 or (self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 1)):
+            return
         first = 4 - (paddr & 3)
         if size > first:
             rest = size - first
