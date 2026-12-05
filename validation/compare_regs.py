@@ -237,6 +237,12 @@ def classify(
         vaddr = (before[rs] + ((op & 0xFFFF) ^ 0x8000) - 0x8000) & M64
         if vaddr & (size - 1) and mame[CAUSE] == before[CAUSE] and mame[EPC] == before[EPC]:
             return MAME_NO_ADE
+    if RUNG2 and op >> 21 in (0x204, 0x205) and rd == 13 and diff == {CAUSE}:
+        if (core[CAUSE] ^ before[CAUSE]) & ~0x300 == 0:
+            return MAME_CAUSE_WRITE
+    if RUNG2 and op >> 21 in (0x200, 0x201) and rd == 15 and diff == {rt}:
+        if (mame[rt], core[rt]) == (0xB00, 0xB22):
+            return MAME_PRID
     if RUNG2 and diff <= {0, CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0x30000000 == 0:
         refill = (core[CAUSE] >> 2) & 31 in (2, 3) and before[SR] & 0x82 == 0x80
         if refill and (core[0], mame[0]) == (0xFFFFFFFF80000080, 0xFFFFFFFF80000000):
@@ -274,6 +280,16 @@ CAUSE_CE = (
 )
 
 
+#: Rung 2 (OBSERVED, MAME 0.285): an MTC0 to Cause writes more than IP1-IP0 in MAME (all
+#: ones read back 0xFFFF03FF); the core writes only IP1-IP0, as UM 6.3.6 says and krom's
+#: COP0Cause picture shows (all ones: 0x30000300 under its mask).
+MAME_CAUSE_WRITE = (
+    "MTC0 Cause: MAME writes more than IP1-IP0, the core only IP1-IP0 (UM 6.3.6, krom's "
+    "COP0Cause picture)"
+)
+#: Rung 2 (OBSERVED, MAME 0.285): MAME's PRId reads 0x0B00; the core gives the retail
+#: units' 0x0B22 (krom's COP0Register picture; n64brew; nemu64-test).
+MAME_PRID = "PRId: MAME 0x0B00, the core 0x0B22 (krom's COP0Register picture, n64brew)"
 #: Loads and stores that raise Address Error when misaligned: primary opcode -> bytes.
 ALIGNED = {0x21: 2, 0x23: 4, 0x25: 2, 0x27: 4, 0x37: 8, 0x29: 2, 0x2B: 4, 0x3F: 8}
 #: Rung 2 (OBSERVED, MAME 0.285): a misaligned LW/LH/LD/SW/SH/SD raises no Address Error in
@@ -475,6 +491,7 @@ class Lockstep:
                 break
             if RUNG2 and self.next is not None:
                 self._rung2_reads()
+                self._rung2_interrupt()
             line = self.next
         self.mame_ended = ""
         self.alone = 0
@@ -499,8 +516,34 @@ class Lockstep:
             VR4300._tick_count(core, delta)
         core.set_interrupt_pins((line[CAUSE] >> 10) & 0x1F)
 
+    def _rung2_interrupt(self) -> None:
+        """After an instruction: when MAME's next line is an interrupt taken at the core's
+        new PC, give the core that line's Count and pins and let it take the boundary.
+
+        MAME schedules its interrupts as events: its Count and Cause show the timer or a
+        pin only on the line where it has already taken the interrupt (OBSERVED: Count
+        steps from Compare - 1 to Compare + 3 across the entry), and its trace has no line
+        for the entry itself. The core's own logic (IP7 at Compare, the masks, the entry)
+        then decides whether it takes it (counted as an input)."""
+        core, nxt = self.core, self.next
+        if nxt[CAUSE] & 0x8000 and not core.cp0[13] & 0x8000:
+            # IP7 rises on MAME's next line: its Count there is the timer's (as above)
+            self._rung2_inputs(nxt)
+            self.inputs["the timer: Count from MAME's line where IP7 rises"] += 1
+        if (
+            (nxt[CAUSE] >> 2) & 31 == 0
+            and sext32(nxt[EPC]) == core.pc
+            and sext32(nxt[0]) in (0xFFFFFFFF80000180, 0xFFFFFFFFBFC00380)
+        ):
+            self._rung2_inputs(nxt)
+            status = core.cp0[12]
+            if core.cp0[13] & status & 0xFF00 and status & 7 == 1:
+                core.step()  # the boundary: the core takes the interrupt itself
+                self.inputs["an interrupt: Count and the pins from MAME's entry line"] += 1
+
     def _rung2_reads(self) -> None:
-        """After an MFC0/DMFC0: Random served from MAME; an unseen register adopted."""
+        """After an MFC0/DMFC0: Random and Count served from MAME (its Count moves within an
+        instruction by its own cycles); an unseen register adopted."""
         op = self.op
         if op >> 21 not in (0x200, 0x201):  # MFC0, DMFC0
             return
@@ -508,9 +551,10 @@ class Lockstep:
         if rt == 0:
             return
         theirs = self.next[rt]
-        if rd == 1:
-            core.gpr[rt] = theirs
-            self.inputs["MFC0 Random served from MAME"] += 1
+        if rd in (1, 9):
+            if core.gpr[rt] != theirs:
+                core.gpr[rt] = theirs
+                self.inputs[f"MFC0 {'Random' if rd == 1 else 'Count'} served from MAME"] += 1
         elif rd in self.UNSEEN and rd not in self.adopted:
             self.adopted.add(rd)
             if core.gpr[rt] != theirs:
