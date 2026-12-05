@@ -27,8 +27,8 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 2 nemu64-test | `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` | **not run here**: era3-28's runner (its libdragon IPL3 now runs: rung 3 below) | |
 | 3 board side | krom's CPUTest/CP1, all 46 ROMs (the brief's 15 programs: 13 single, C's 16 conditions and 16 FPUCompare matrices, CP1TIMINGNTSC) through n64-python's board (worktree of branch `krom-cp1`, from `krom-cp0` `1262b97`, with `run_krom.py --folder CP1`), verdicts from the frame buffer against krom's pictures (tier 3); COP1FullMode and FPUCompare judged by the whole screen | **45 / 46 PASS**; **45 / 45** with a picture match its verdict, **all 45 pixel-identical** (480/480 or 240/240 lines); CP1TIMINGNTSC classified with rung 5 (instructions per VI line: the I-cache, the board's bus costs and the FPU latencies, as CPUTIMINGNTSC); core at the rung-3 commit | 2026-12-04 |
 | 3 core side | MAME 0.285 register lockstep (tier 5) with FPR0-FPR31 and FCR31 added to the compared fields (`run_cputest.py --folder CP1 -- --resync`, `compare_regs.py --rung3`, `mame_trace.py --cp1`), from the cartridge entry to the final loop | **45 / 45 pass** (all but CP1TIMINGNTSC: 64,593,395 lines; 0 unclassified divergences; 279 classified in two classes: MAME leaves FCR31's Cause and Flag bits (170; krom's FPUCompare pictures side with the core), MAME keeps a 32-bit result's upper word (109; nemu64-test, decision 22)); CP1TIMINGNTSC: below | 2026-12-04 |
-| 3 unit tests | UM chapters 7, 8, 17 (tier 2); n64brew and nemu64-test `cop1` expectations (tier 3) | `tests/test_fpu.py`: 73 tests (the soft-float against exact rationals in all four modes and bit for bit against the host's IEEE to nearest; special operands, overflow/underflow defaults, the FS flush, conversions and ranges, the 16 compare conditions, FCR31's settling; the handlers: FR pairing, upper words, traps, CTC1, CFC1, BC1, CU1, a faulting LWC1); `test_handler_subset.py` 580 (182 handlers) | 2026-12-04 |
-| 3 gate | seeded one-line faults | **8 / 8** rung-3 faults caught by the suite (FR = 0 pairing reversed, a rounding mode ignored, flags not sticky, CU1 unchecked, a denormal source not trapping, fs's bit 0 kept with FR = 0, the NaN kinds swapped, the Cause field not replaced); the full run: below | 2026-12-04 |
+| 3 unit tests | UM chapters 7, 8, 17 (tier 2); n64brew and nemu64-test `cop1` expectations (tier 3) | `tests/test_fpu.py`: 74 tests (the soft-float against exact rationals in all four modes and bit for bit against the host's IEEE to nearest; special operands, overflow/underflow defaults, the FS flush, conversions and ranges, the 16 compare conditions, FCR31's settling; the handlers: FR pairing, upper words, traps, CTC1, CFC1, BC1, CU1, a faulting LWC1); `test_handler_subset.py` 580 (182 handlers) | 2026-12-04 |
+| 3 gate | seeded one-line faults | **8 / 8** rung-3 faults caught by the suite (FR = 0 pairing reversed, a rounding mode ignored, flags not sticky, CU1 unchecked, a denormal source not trapping, fs's bit 0 kept with FR = 0, the NaN kinds swapped, the Cause field not replaced); the full run **46 / 46** (38 of rungs 0-2, 8 of rung 3) at `5f2f046`. Through five rung-3 replays, 1 / 8 (below) | 2026-12-04 |
 | 3 libdragon IPL3 | nemu64-test's ROM (n64-python `reference/build/nemu64-test-9a8b9f7.z64`, SHA-256 `f76f8bae...`) booted on the board | IPL3 r7 runs **past `SWC1`** and reaches the cartridge entry 0x8006A018 after 2,799,449 instructions (Status 0x34000000, FCR31 0x00801004 there); nemu64-test's runner then runs its tests (FPE exceptions taken by its handlers) until its first **MFC2** at 0x800AB0A0 (Status 0x64000000: CU2 set; COP2 is not built, "later rung"); the screen is still black there (the runner's output is era3-28's to read) | 2026-12-04 |
 | 4-6 | not started | | |
 
@@ -42,10 +42,10 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 2123 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2123 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 2124 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2124 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
-nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 38 / 38 caught (about 40 min on a loaded machine)
+nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 46 / 46 caught (about 40 min on a loaded machine)
 nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
 nice python3 validation/run_cputest.py --folder Exceptions -- --resync       # rung 2 replay: 17 / 17
 nice python3 validation/run_cputest.py --folder CP0 -- --resync              # rung 2 replay: 2 / 2
@@ -246,6 +246,18 @@ first arrival at the final loop; classified as in validation.md "Rung 3 results"
 | CP1SUB | 1,397,783 | 7 | CP1CSF | 1,414,409 | 0 |
 | CP1TRUNC | 1,543,788 | 25 | CP1CUEQ | 1,415,259 | 0 |
 | FPUCompare-c.eq.s .. c.un.s (16) | 1,464,447-1,464,604 each, 23,431,909 in all | 13 each in LE, LT, NGE, NGL, NGLE, NGT, SEQ, SF (104); 0 in the 8 others | CP1CULE, CP1CULT, CP1CUN | 1,415,259, 1,415,259, 1,414,409 | 0 |
+
+**Seeded faults through the lockstep** (`scripts/seeded_faults.py --rung3-only --lockstep
+CP1ADD CP1CVT COP1FullMode FPUCompare-c.lt.s CP1ROUND --python ~/.local/bin/pypy3.11`):
+1 / 8 caught (the FR = 0 pairing reversed, by COP1FullMode). Missed, each for a reason:
+krom's programs round to nearest (RP ignored), never read FCR31 after an inexact operation
+and MAME leaves its Cause and Flag bits anyway (flags not sticky, Cause not replaced: the
+mutants differ from MAME only in classified bits), run with CU1 set (CU1 unchecked), hold
+no denormal (a denormal not trapping), run in full mode for arithmetic (fs's bit 0), and
+use one NaN, 0x7FBFFFFF, only in compares, where the mutant's extra V bits differ from MAME
+only in FCR31's classified Cause and Flag bits (the NaN kinds; the board's FPUCompare
+screens would show them).
+The unit tests catch all eight.
 
 The FPUCompare differences are the eight conditions that raise V on the NaN column (the
 signalling ones, and every condition on a signalling NaN): MAME leaves FCR31's V bits.

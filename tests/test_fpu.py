@@ -597,3 +597,17 @@ def test_conversions_through_the_handlers():
     assert core.fpr[2] == d2b(-7.0)
     assert core.fpr[3] == (-7) & M32  # ROUND.W.D, the upper word cleared
     assert core.fpr[5] == f2b(float((1 << 55) - 4))
+
+
+def test_nemu64_add_underflow_rows_and_sqrt_inexact_row():
+    # nemu64-test ADD.S: 1.5285104e-37 + -1.5391543e-37 with flush-denorm, per mode
+    # (-0, -0, -0, -1.1754944e-38), and the operands negated (+0, +0, +1.1754944e-38, +0)
+    a, b = f2b(1.5285104e-37), f2b(-1.5391543e-37)
+    expected = {RN: 0x80000000, RZ: 0x80000000, RP: 0x80000000, RM: MIN_S | 0x80000000}
+    negated = {RN: 0, RZ: 0, RP: MIN_S, RM: 0}
+    for mode in (RN, RZ, RP, RM):
+        assert sf.add(a, b, S, FS | mode) == (expected[mode], U | I)
+        assert sf.add(a ^ 0x80000000, b ^ 0x80000000, S, FS | mode) == (negated[mode], U | I)
+        assert sf.add(a, b, S, mode)[1] == E
+    # nemu64-test SQRT.S: "inexact can happen even if sqrt*sqrt==original"
+    assert sf.sqrt(f2b(1.06731965e-23), S, RN) == (f2b(3.2669859e-12), I)
