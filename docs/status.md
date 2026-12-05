@@ -19,7 +19,7 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 1 integer ISA (core side) | MAME 0.285 register lockstep (tier 5) over krom's 45 CPUTest/CPU programs (all of the folder), from the cartridge entry to each program's final loop (`validation/run_cputest.py`) | **45 / 45 pass to their final loop** (178,938,368 lines compared; 0 unclassified divergences; 17 classified, in four classes where krom's PNGs side with the core: [validation.md](validation.md)); per ROM below | 2026-12-04 |
 | 1 unit tests | UM chapter 16 (tier 2); n64brew and nemu64-test vectors (tier 3) | `tests/test_integer.py`, `tests/test_bits.py`: sign extension, SRA/SRAV, MULT/MULTU/DIV inputs, divide by zero and overflow, delay slots, likely branches, links, unaligned loads and stores, LL/SC/ERET, CP0 moves | 2026-12-04 |
 | 1 gate | seeded one-line faults | **24 / 24** caught by the suite (16 of rung 0, 8 of rung 1); through the lockstep replays alone, 4 / 8 rung-1 faults (below) | 2026-12-04 |
-| 1 board side | Dillon's 26 ROMs, krom's photos (era3-12, n64-python M1) | not run | |
+| 1 board side | Dillon's 26 ROMs and krom's 45 CPUTest/CPU programs through n64-python M1 (its `7e54535`, this core at `03e5131`): the functional IPL1-2, the cartridge's own 6102 IPL3 on this core, then the test (tier 3) | **Dillon 26 / 26 PASS** (r30 = -1); **krom 44 / 45** show only PASS, **44 / 44** with a picture match its verdict text (41 pixel-identical); CPUTIMINGNTSC classified (instructions per VI line: needs the I-cache, rung 4, and the board's bus costs, M6). nemu64-test built (SHA-256 `f76f8bae...`, n64-python docs/validation.md) but not run: its libdragon IPL3 stops at `SWC1` (rung 3) | 2026-12-04 |
 | 2-6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
@@ -147,6 +147,9 @@ SC leaving the LLbit set.
 
 ## Next
 
-era3-12 (n64-python M1) runs rung 1's board-side judges (Dillon's 26 ROMs, krom's photos)
-and builds nemu64-test, whose `arithmetic` group settles U1/U3 and the deviations. Then
-rung 2: exception entry first (the traps and overflow handlers already raise their codes).
+Rung 1 is closed by the board-side judges above (era3-12, 2026-12-04). Rung 2 next:
+exception entry first (the traps and overflow handlers already raise their codes), with the
+open item that a load raising Address Error leaves rt unchanged. nemu64-test (built by
+n64-python M1) runs once rungs 2-3 exist: its libdragon IPL3 needs `SWC1`, its runner
+`CTC1` and exception entry; its `arithmetic` group then settles U1/U3 and the deviations.
+CACHE has no effect until rung 4 (`03e5131`, raised by n64-python M1: every IPL3 runs it).

@@ -21,10 +21,12 @@ LL/SC), the CP0 moves as a register file and ERET, all in the declared handler s
 (SRA/SRAV, MULT/DIV inputs) taken from n64brew. Its gate runs each of krom's 45
 CPUTest/CPU programs from the cartridge entry in register lockstep with MAME 0.285 to the
 program's final loop: every difference from MAME is classified, and in each class krom's
-PNGs and nemu64-test's expectations side with the core. "Agrees with MAME" is fidelity to a
+pictures (the author's expected screens: that they are console captures is not shown by
+the files themselves) and nemu64-test's expectations side with the core. "Agrees with MAME" is fidelity to a
 detector, not hardware accuracy. Not yet: exceptions (rung 2), the FPU (rung 3), caches
-(rung 4), timing (rung 5); the board-side judges of rung 1 (Dillon's ROMs, krom's photos)
-come with n64-python's M1 (era3-12). Local git only, no remote; the open decisions are in
+(rung 4), timing (rung 5). Rung 1's board-side judges ran through n64-python's M1
+(era3-12, 2026-12-04): Dillon's 26 ROMs pass, and 44 of krom's 45 programs show only PASS
+and match their pictures' verdict text (the timing program waits for the caches). Local git only, no remote; the open decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
