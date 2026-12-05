@@ -263,6 +263,7 @@ def main() -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--python", default=sys.executable, help="the interpreter with pytest")
     parser.add_argument("--lockstep", nargs="+", metavar="ROM", help="rung-1 faults by replay")
+    parser.add_argument("--rung2-only", action="store_true", help="only rung 2's faults")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
@@ -270,6 +271,8 @@ def main() -> int:
         return 0
     missed = 0
     faults = FAULTS[RUNG1:] if args.lockstep else FAULTS
+    if args.rung2_only:
+        faults = FAULTS[RUNG2:]
     if args.lockstep:
         clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
         failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]

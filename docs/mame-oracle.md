@@ -64,6 +64,23 @@ instruction** (1,000,000 lines = 1,000,000 cycles), and the entry is reached at 
 8. Test ROMs built with the old toolchains carry Nintendo's 6102 IPL3 (218 of the fetched ROMs:
    IPL3 CRC-32 `90bb6cb5`); libdragon builds carry its open IPL3. Both are only run.
 
+9. **CP0 symbols** (OBSERVED 2026-12-04, era3-26): `maincpu` names Index, Random,
+   EntryLo0/1, PageMask, Wired, BadVAddr, Count, EntryHi, Compare, SR, Cause, EPC,
+   LLAddr (and the FPU's); Context, XContext, ErrorEPC, Config, WatchLo/Hi, TagLo/Hi,
+   PErr and CacheErr have none. `mame_trace.py --cp0x` traces the named ones.
+   **Random reads 0 throughout** (MAME does not keep it in its state). **Count is MAME's
+   totalcycles / 2**, and totalcycles is MAME's (about one an instruction), so Count and
+   the timer interrupt follow MAME's timing, not the hardware's: the rung-2 lockstep
+   takes Count from MAME as an input.
+10. **Registers can be set at the entry breakpoint**: `bpset 80001000,1,{SR=241000E0;...;
+    trace ...;go}` (`mame_trace.py --launcher`, krom's launcher state). 64-bit CP0
+    registers print as 32-bit values (EPC, BadVAddr, EntryHi).
+11. **Behaviours where MAME 0.285 differs from krom's pictures** (classified in the
+    rung-2 lockstep, validation.md): a misaligned LW/LH/LD/SW/SH/SD raises no Address
+    Error (the aligned word is read); a TLB miss with KX set goes to the 32-bit refill
+    vector; Cause.CE is kept by exceptions other than Coprocessor Unusable; an exception
+    taken with EXL set clears Cause.BD.
+
 ## What it decides
 
 Register values after each instruction of real code, from a machine that boots: a detector

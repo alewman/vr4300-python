@@ -148,7 +148,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         every register kept but ErrorEPC (when ERL was clear) and Status's TS, RP, ERL, SR
         and BEV (cp0.py ``_enter_error``)."""
         if not cold:
-            self._enter_error(self.pc, False, True)
+            self._enter_error(self.pc, self.delay_target >= 0, True)
             self.nmi_pending = 0
             return
         self.gpr[:] = [0] * 32
@@ -222,7 +222,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         op = self._fetch(pc)
         gpr = self.gpr
         rt = (op >> 16) & 31
-        kept = gpr[rt]
+        kept, ll_bit = gpr[rt], self.ll_bit
         if self.exc_code < 0:
             form = decode(op)
             code, z = gate(form, status)
@@ -242,8 +242,10 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             # that raises Address Error (or a TLB exception) leaves rt as it was (UM 6.4:
             # the instruction "caused the exception" and is restarted at EPC). The handlers
             # run to their end (docs/handler-subset.md), so the step puts rt back; rt is
-            # the only register an excepting instruction writes (loads, SC, LWL/LWR).
+            # the only register an excepting instruction writes (loads, SC, LWL/LWR). LL's
+            # LLbit is put back too (HYPOTHESIS: no judge we hold reads it after a fault).
             gpr[rt] = kept
+            self.ll_bit = ll_bit
             gpr[0] = 0
             self._enter_exception(pc, target >= 0)
         else:

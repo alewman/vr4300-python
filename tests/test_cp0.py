@@ -494,3 +494,12 @@ def test_watch_exception():
 def test_a_cold_reset_core_is_still_snapshot_complete():
     core = VR4300(RamSysAD())
     assert len(core.snapshot().tlb) == 160 and core.snapshot().cp0_latch == 0
+
+
+def test_nmi_before_a_delay_slot_points_errorepc_at_the_branch():
+    # UM 6.3.12: ErrorEPC is the preceding branch when the instruction is in a delay slot
+    core, _ = core_at([beq(0, 0, 4), NOP, NOP])
+    core.step()
+    core.nmi()
+    core.step()
+    assert core.cp0[ERROREPC] == ENTRY and core.pc == 0xFFFFFFFFBFC00000

@@ -11,7 +11,7 @@ Phase 0's record; this file is the current status.
 - **settled**: answered by a family rule or a later decision, cited.
 - **Aubrey**: a policy question only Aubrey answers; the build proceeds on the stated fallback.
 
-Counts: 5 taken (provisional), 1 settled, 1 Aubrey.
+Counts (decisions 1-7): 5 taken (provisional), 1 settled, 1 Aubrey; rung 2 added 13 taken (provisional), rows 8-20.
 
 | # | Decision | Status | What the build does |
 | --- | --- | --- | --- |
@@ -22,3 +22,25 @@ Counts: 5 taken (provisional), 1 settled, 1 Aubrey.
 | 5 | Semantics in a restricted form | taken (provisional) | The decode is generated from UM Figure 16-1 and Figure 17-3 (`scripts/gen_decode.py`, `data/um-opcode-figures.txt`); the handlers keep to the subset named in [handler-subset.md](handler-subset.md), checked from rung 0 by `tests/test_handler_subset.py`, which also proves it can fail on seeded faults. A later proposal for the JIT path (emulator-lineage docs/proposals/2026-11-jit.md) would change the subset, not the rule. |
 | 6 | Local until rung 3 | Aubrey | The flip to public is his. Fallback in force: local git only, no remote, through rung 3; then a provenance check (nothing from GPL source, nothing of Nintendo's) and the family's minimal CI (PyPy only), and the command is left for him. |
 | 7 | sources.md rows | settled | emulator-lineage docs/sources.md already carries n64brew (CC BY-SA 4.0, facts only), nemu64-test and n64-systemtest (MIT), krom's PeterLemon/N64 (Unlicense), Dillonb/n64-tests and Mr-Wiseguy/N64-Cache-Emulation-Tests (no licence: run only), bigbass1997/n64-tests (BSD-2-Clause), cen64 (BSD-3-Clause except `rdp/`), ares (ISC), libdragon (Unlicense) and the NEC VR4300 and MIPS R4000/R4400 manuals (facts only), checked 2026-12-04. Not there yet: `nust64` (crates.io; era3-12 checks its licence before building) and MAME's `mips3` device files (their `license:` lines unchecked; MAME stays a closed box here, the binary run only). |
+
+## Rung 2 (era3-26, 2026-12-04): chip-level choices, all taken (provisional)
+
+Taken under the same rule (Aubrey does not rule on chip-level questions); each row names
+its evidence and what would change it. docs/cp0-tlb.md has the register-by-register
+account.
+
+| # | Decision | Evidence | What would change it |
+| --- | --- | --- | --- |
+| 8 | MTC0 moves all 64 bits of rt to a 64-bit CP0 register (the manual says bits 31-0) | TEST ROM: nemu64-test ContextMixedBitWriting, XContextMaskingMixed, ExceptPCNoMasking | nemu64-test's `cop0` group failing on it (era3-28) |
+| 9 | Cause.CE is cleared by every exception but Coprocessor Unusable (the manual: undefined) | TEST ROM: krom's Syscall/Trap/TLB/Unaligned pictures (CE 3 before, 0 during); nemu64-test address_error_exception (Cause 0x10 with CE preset) | a hardware run showing CE kept; MAME 0.285 keeps it (classified) |
+| 10 | An exception taken with EXL set leaves EPC **and Cause.BD** as they were | DOC: UM Figure 6-14; TEST ROM: krom TLBReadMissNestedDelay (Cause 0x80000008 nested) | MAME 0.285 clears BD (classified, a detector) |
+| 11 | The TLB-refill vector is +0x080 when the current mode's KX/SX/UX bit is set, else +0x000 | DOC: UM 6.4.8, Table 6-3; TEST ROM: krom's TLB pictures (KX = 1: 0x80000080) | nemu64-test `tlb64` (era3-28) on a Supervisor/User case; MAME 0.285 uses +0x000 (classified) |
+| 12 | Address errors write BadVAddr, Context and XContext; EntryHi is left as it was | TEST ROM: krom ExceptionUnaligned (Context 0x00400000), nemu64-test address_error_exception (Context, XContext); EntryHi: HYPOTHESIS | a judge reading EntryHi after an address error |
+| 13 | Cold reset: the registers the manual calls undefined, and the TLB, are 0 | HYPOTHESIS (krom's pictures show a launcher's state, not a cold reset's) | a capture of CP0 at 0xBFC00000 after power-on |
+| 14 | krom's CP0 and Exceptions programs run from the **launcher state** their pictures show at the entry (Status 0x241000E0, Cause 0xB000007C, EPC/ErrorEPC/BadVAddr all ones, Context 0x007FFFF0, EntryHi 0xDEF5E0AB), on the board (n64-python `run_krom.py`) and in MAME (`mame_trace.py --launcher`) alike | TEST ROM: the "before" column of krom's pictures and COP0Register's expected table; a test-harness input, not a boot path | a capture of a console's CP0 after a cold boot into these programs |
+| 15 | In 32-bit mode an address is the sign extension of its bits 31-0 | HYPOTHESIS (the manual describes 32-bit addresses only) | nemu64-test's address-error group (era3-28) |
+| 16 | Random steps after every instruction, the MTC0 to Wired included (31, then 30 at its end) | instruction level; TEST ROM: nemu64-test RandomDecrement is a timing-level test and sees one decrement fewer | rung 6 (CP0 hazards) |
+| 17 | Count advances with `time` (one every four half-PClocks); IP7 is set when a step's advance reaches Compare; a taken interrupt replaces its instruction and costs no time | DOC: UM 6.3.3-6.3.4; the decisions taken in advance (no exception cost until rung 5) | rung 5's exception cost; nemu64-test `timing` |
+| 18 | The Watch exception is not raised while EXL is set ("postponed" read as dropped) | HYPOTHESIS on DOC (UM 6.4.17) | a judge of a watched access inside a handler |
+| 19 | Two matching TLB entries: the lowest index wins; Status.TS never set | HYPOTHESIS (U7) | nemu64-test `tlb` |
+| 20 | CFC0/CTC0 do nothing; BC0F/BC0T/BC0FL/BC0TL not built (raise "later rung") | TEST ROM: nemu64-test exception_instructions (CFC0/CTC0 inert, BC0 "never taken") | era3-28 or a later rung builds BC0 when a judge needs it |

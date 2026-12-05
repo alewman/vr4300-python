@@ -16,7 +16,10 @@ method, primitive or helper adds it here and to the lint's lists **in the same c
 Rung 1 (era3-05, 2026-12-04) added the integer handlers (`_arith.py` ... `_loadstore.py`),
 the CP0 moves and ERET, and with them: the bus method `_write_part`, the primitives
 `_cp0_read`, `_cp0_write` and `_set_lladdr`, the write-only effect `return_target`, and
-the division helpers of `_bits.py`.
+the division helpers of `_bits.py`. Rung 2 (era3-26, 2026-12-04) added CFC0, CTC0 and the
+TLB operations, with the primitives `_tlb_read` (TLBR only), `_tlb_write` (TLBWI, TLBWR)
+and `_tlb_probe` (TLBP); CP0's behaviour sits behind the primitives in `cp0.py`, which is
+not a handler module.
 
 ## What a handler is
 
@@ -56,9 +59,10 @@ the division helpers of `_bits.py`.
 3.1: r0 is hardwired to zero). Nothing else of the chip is visible: not CP0 (`cp0`), not the
 bus (`bus`), not time (`time`), not the stepper's scratch (`exc_code`, `_handlers`). CP0
 is reached through named primitives, because CP0 registers have side effects (Count,
-Compare, Random, Cause.IP): `_cp0_read(n)` and `_cp0_write(n, value)` (rung 1: a plain
-register file; rung 2 puts the side effects and writable-bit masks inside them, and adds
-the TLB operations), callable only from the system family; and `_set_lladdr(vaddr)`,
+Compare, Random, Cause.IP): `_cp0_read(n)` and `_cp0_write(n, value)` (rung 2 put
+each register's writable bits and side effects inside them, cp0.py), callable only from
+the system family; `_tlb_read`, `_tlb_write` and `_tlb_probe` (rung 2), callable only
+from TLBR, TLBWI/TLBWR and TLBP; and `_set_lladdr(vaddr)`,
 which loads LLAddr from the physical address (the translation stays inside the chip),
 callable only from LL and LLD.
 
@@ -91,7 +95,8 @@ that no path through a handler makes two.
 
 `_exception(code)` is the exception primitive: it records the ExcCode (UM Table 6-2) of
 the first exception an instruction raises; `step()` takes it after the handler returns
-(exception entry is rung 2's; at rung 0 `step()` raises `NotImplementedError` there).
+(rung 2: exception entry in cp0.py; the step also puts rt back, because an excepting
+instruction completes no register write, so a handler need not guard its write).
 
 ## Constructs
 
@@ -134,14 +139,14 @@ slot and a likely branch's nullified slot.
 
 ## Checks
 
-`tests/test_handler_subset.py`, 384 tests at rung 1 (42 at rung 0):
+`tests/test_handler_subset.py`, 405 tests at rung 2 (384 at rung 1, 42 at rung 0):
 
-- each of the 117 built handlers, with every helper it reaches, keeps to the subset (117);
+- each of the 124 built handlers, with every helper it reaches, keeps to the subset (124);
 - each one's control effects belong to its class (`delay_target` and `nullify`: the
   branches and the BCzF/BCzT families; `ll_bit`: LL, LLD, SC, SCD, ERET; `return_target`:
   ERET), and each CP0 primitive is called only by its owners (`_cp0_read`/`_cp0_write`:
-  the system family; `_set_lladdr`: LL, LLD) (117);
-- each one makes at most one data access (117);
+  the system family; `_set_lladdr`: LL, LLD; the TLB primitives: their operations) (124);
+- each one makes at most one data access (124);
 - every `_op_*` method is a decode row's handler; the pure helpers keep to the subset (2);
 - the lint passes a clean handler and catches each of 23 seeded faults (a loop, I/O, a
   `getattr` dispatch, a table dispatch, division, a write to the clock, CP0 reached

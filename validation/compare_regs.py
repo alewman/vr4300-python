@@ -232,6 +232,11 @@ def classify(
     if RUNG2 and diff == {CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0x30000000 == 0:
         if core[CAUSE] & 0x30000000 == 0 and (mame[CAUSE] >> 2) & 31 != 11:
             return CAUSE_CE
+    if RUNG2 and primary in ALIGNED and (core[CAUSE] >> 2) & 31 in (4, 5):
+        size = ALIGNED[primary]
+        vaddr = (before[rs] + ((op & 0xFFFF) ^ 0x8000) - 0x8000) & M64
+        if vaddr & (size - 1) and mame[CAUSE] == before[CAUSE] and mame[EPC] == before[EPC]:
+            return MAME_NO_ADE
     if RUNG2 and diff <= {0, CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0x30000000 == 0:
         refill = (core[CAUSE] >> 2) & 31 in (2, 3) and before[SR] & 0x82 == 0x80
         if refill and (core[0], mame[0]) == (0xFFFFFFFF80000080, 0xFFFFFFFF80000000):
@@ -269,6 +274,17 @@ CAUSE_CE = (
 )
 
 
+#: Loads and stores that raise Address Error when misaligned: primary opcode -> bytes.
+ALIGNED = {0x21: 2, 0x23: 4, 0x25: 2, 0x27: 4, 0x37: 8, 0x29: 2, 0x2B: 4, 0x3F: 8}
+#: Rung 2 (OBSERVED, MAME 0.285): a misaligned LW/LH/LD/SW/SH/SD raises no Address Error in
+#: MAME (it reads the aligned word: krom's ExceptionUnaligned loads 0x3C018000 from
+#: 0x80000001); the core takes AdEL/AdES as UM 6.4.7 and krom's pictures show (EPC
+#: 0x80001220, Cause 0x10, BadVAddr 0x80000001, Context 0x00400000). After the resync the
+#: core's Context and XContext go back to what they were (MAME wrote nothing there).
+MAME_NO_ADE = (
+    "a misaligned load or store: MAME 0.285 raises no Address Error (it reads the aligned "
+    "word), the core does as UM 6.4.7 and krom's ExceptionUnaligned pictures show"
+)
 #: Rung 2 (OBSERVED, MAME 0.285): a TLB miss with Status.KX set (krom's launcher state) goes
 #: to MAME's 32-bit refill vector 0x80000000; the core's goes to the XTLB refill vector
 #: 0x80000080 (UM 6.4.8, Table 6-3; krom's TLB pictures: Handler PC 0x80000080).
@@ -418,6 +434,8 @@ class Lockstep:
                     stopped = "first divergence"
                     break
                 take(core, line)
+                if reason == MAME_NO_ADE:
+                    core.cp0[4], core.cp0[20] = self.contexts
                 if reason == SC_FAILS and self.undo is not None:
                     offset, data = self.undo  # MAME did not store: neither does the core
                     self.harness.ram[offset : offset + len(data)] = data
@@ -449,6 +467,7 @@ class Lockstep:
                 self.undo = (offset, bytes(self.harness.ram[offset : offset + size]))
             if RUNG2:
                 self._rung2_inputs(line)
+                self.contexts = core.cp0[4], core.cp0[20]
             try:
                 core.step()
             except NotImplementedError as error:
