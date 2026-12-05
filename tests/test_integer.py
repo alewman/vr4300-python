@@ -332,3 +332,17 @@ def test_cp0_moves_are_a_register_file():
     mfc0 = (0x10 << 26) | (0 << 21) | (T0 << 16) | (17 << 11)
     core, _ = run([mtc0, mfc0], 2, a4=0xFFFFFFFF)
     assert core.gpr[T0] == M64 and core.cp0[CP0_LLADDR] == M64
+
+
+def test_cache_has_no_effect_without_caches():
+    """CACHE (UM p.402) with no caches modelled (rung 4): nothing changes but the PC and
+    the time, and no bus request is made (n64-python M1's 6102 boot met it, era3-12)."""
+    words = [i(0x2F, A0, 0x08, 0x10), i(0x2F, A0, 0x19, 0)]  # Index_Store_Tag I; Hit_Inv D
+    core, bus = make(words)
+    core.gpr[A0] = 0xFFFFFFFF80000000
+    before = list(core.gpr), list(core.cp0)
+    core.step()
+    core.step()
+    assert (list(core.gpr), list(core.cp0)) == before
+    assert core.pc == 0xFFFFFFFF80001008
+    assert [entry for entry in bus.log if entry[4] != 0] == []  # only the two fetches

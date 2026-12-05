@@ -46,6 +46,19 @@ class System:
         """SYNC (UM p.524): "executed as a NOP on the VR4300" (DOC). Its stype bits are not
         looked at."""
 
+    def _op_cache(self, op):
+        """CACHE op, offset(base) (UM p.402): an operation on the instruction or data cache
+        line that the op field names. The caches are rung 4's; until they exist the core
+        reaches kseg0 uncached (cpu.py ``_translate``), so no line is ever held and every
+        cache operation has nothing to act on: no effect here, and no address is
+        translated (so a mapped address raises nothing yet). HYPOTHESIS for a core
+        without caches, provisional until rung 4 (the N64-Cache-Emulation-Tests and
+        nemu64-test's ``cache`` group judge it then). Needed now because every IPL3
+        initialises the caches with CACHE (DOC: n64brew PIF-NUS > Console startup,
+        "Power On: Invalidate VR4300 ICache & DCache"); found by n64-python M1 booting a
+        6102 cartridge (era3-12). The coprocessor check (CP0 usable or Kernel mode,
+        mark delta) is done by ``gate`` before this runs."""
+
     # -- CP0 moves (a register file at rung 1) -------------------------------------------
 
     def _op_mfc0(self, op):
