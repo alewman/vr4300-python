@@ -31,8 +31,10 @@ float in the semantics: [docs/fpu.md](docs/fpu.md)): every instruction of UM cha
 the four rounding modes, the VR4300's unimplemented-operation traps, the FR = 0 register
 pairing; krom's 46 CPUTest/CP1 programs run through n64-python's board (45 match their
 pictures pixel for pixel; the timing program waits for rung 5) and in register lockstep
-with MAME with the FPU registers compared, and libdragon's IPL3 now reaches nemu64-test's
-entry. "Agrees with MAME" is fidelity to a detector, not hardware accuracy; krom's
+with MAME with the FPU registers compared. nemu64-test's whole base build runs through
+n64-python's board (era3-28): its rung-2 and rung-3 groups pass but for the cache rows
+(rung 4), Status.RE and FCR0 (two tier-3 sources disagree); ten rules it found are fixed
+(decisions 33-42). "Agrees with MAME" is fidelity to a detector, not hardware accuracy; krom's
 pictures are the author's expected screens. Not yet: caches (rung 4), timing (rung 5),
 CP0 hazards (rung 6). Local git only, no remote; the open
 decisions are in [docs/decisions.md](docs/decisions.md).
