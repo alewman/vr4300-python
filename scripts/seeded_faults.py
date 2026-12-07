@@ -198,8 +198,8 @@ FAULTS = [
     ),
     (
         "cp0.py",
-        "        self._bad_address(vaddr)\n\n    def _bad_address",
-        "        self.cp0[BADVADDR] = vaddr\n\n    def _bad_address",
+        "EXC_ADES if store else EXC_ADEL\n        self._bad_address(vaddr)\n",
+        "EXC_ADES if store else EXC_ADEL\n        self.cp0[BADVADDR] = vaddr\n",
         "an address error leaving Context as it was",
     ),
     (
@@ -252,12 +252,72 @@ FAULTS = [
         "    fcr31 = fcr31 | cause",
         "the Cause field not replaced",
     ),
+    # era3-28 (n64-python's nemu64-test run): one fault per rule it settled
+    (
+        "bus.py",
+        "    return (source << (8 * (4 - (paddr & 3) - size))) & 0xFFFFFFFF",
+        "    return (source & ((1 << (8 * size)) - 1)) << (8 * (4 - (paddr & 3) - size))",
+        "a single write's other lanes driven as zeros",
+    ),
+    (
+        "_branch.py",
+        "        if gpr[(op >> 21) & 31] != gpr[(op >> 16) & 31]:\n"
+        "            self.delay_target = branch_target(self.pc, op)\n"
+        "        else:  # not taken: the next instruction is still the delay slot (BD, EPC)\n"
+        "            self.delay_target = (self.pc + 8) & M64\n",
+        "        if gpr[(op >> 21) & 31] != gpr[(op >> 16) & 31]:\n"
+        "            self.delay_target = branch_target(self.pc, op)\n",
+        "a not-taken BNE's slot not a delay slot",
+    ),
+    (
+        "cp0.py",
+        "            if vaddr != sext32(vaddr):\n"
+        "                self._address_error(store, vaddr)\n"
+        "                return -1\n",
+        "            vaddr = sext32(vaddr)\n",
+        "a wide address in 32-bit mode taken as its bits 31-0",
+    ),
+    (
+        "_system.py",
+        'all 64 bits of rt into the latch (TEST ROM)."""\n'
+        "        self.cop2_latch = self.gpr[(op >> 16) & 31]\n\n    def _op_dmtc2",
+        'all 64 bits of rt into the latch (TEST ROM)."""\n'
+        "        self.cop2_latch = self.gpr[(op >> 16) & 31] & 0xFFFFFFFF\n\n    def _op_dmtc2",
+        "MTC2 latching only 32 bits",
+    ),
+    (
+        "cpu.py",
+        "self.next_pc = target if target >= 0 else (pc + 4) & M64",
+        "self.next_pc = (pc + 4) & M64",
+        "a link in a delay slot linking to its own PC + 8",
+    ),
+    (
+        "_loadstore.py",
+        "            gpr[rt] = (gpr[rt] & ~(M32 >> shift) & M64) | (word >> shift)",
+        "            gpr[rt] = sext32((gpr[rt] & ~(M32 >> shift) & M32) | (word >> shift))",
+        "a partial LWR sign-extending",
+    ),
+    (
+        "cp0.py",
+        "EXC_ADES if store else EXC_ADEL\n        self._bad_address(vaddr)\n        cp0 = self.cp0\n"
+        "        cp0[ENTRYHI] = (vaddr & 0xC00000FFFFFFE000) | (cp0[ENTRYHI] & 0xFF)\n",
+        "EXC_ADES if store else EXC_ADEL\n        self._bad_address(vaddr)\n",
+        "an address error leaving EntryHi",
+    ),
+    (
+        "_loadstore.py",
+        "self._write_part(vaddr, (vaddr & 3) + 1, gpr[(op >> 16) & 31], 1)",
+        "self._write_part(vaddr & 0xFFFFFFFFFFFFFFFC, (vaddr & 3) + 1, gpr[(op >> 16) & 31])",
+        "SWR translating the word's start",
+    ),
 ]
 
-#: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault.
+#: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault, the first
+#: era3-28 fault (nemu64-test's rules).
 RUNG1 = 16
 RUNG2 = 24
 RUNG3 = 38
+NEMU64 = 46
 
 
 def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
@@ -314,6 +374,7 @@ def main() -> int:
     parser.add_argument("--lockstep", nargs="+", metavar="ROM", help="rung-1 faults by replay")
     parser.add_argument("--rung2-only", action="store_true", help="only rung 2's faults")
     parser.add_argument("--rung3-only", action="store_true", help="only rung 3's faults")
+    parser.add_argument("--nemu64-only", action="store_true", help="only era3-28's faults")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
@@ -324,7 +385,9 @@ def main() -> int:
     if args.rung2_only:
         faults = FAULTS[RUNG2:RUNG3]
     if args.rung3_only:
-        faults = FAULTS[RUNG3:]
+        faults = FAULTS[RUNG3:NEMU64]
+    if args.nemu64_only:
+        faults = FAULTS[NEMU64:]
     if args.lockstep:
         clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
         failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]

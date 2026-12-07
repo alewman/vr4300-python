@@ -11,10 +11,11 @@ plus the sign-extended 16-bit offset, 64 bits wide.
 - **LWL/LWR/LDL/LDR** read the aligned word or doubleword that holds the addressed byte
   (one access, docs/handler-subset.md) and merge the bytes the manual's tables give into
   rt (LWL p.463, LWR p.466, LDL p.446, LDR p.449). They never raise Address Error for
-  alignment. LWL and LWR sign-extend the merged word from bit 31 as the 64-bit Operation
-  says. LWR's table marks the upper half "not affected (in 32-bit mode)" where bit 31 is
-  not loaded (p.466); this core always sign-extends: HYPOTHESIS (the krom CPULW test and
-  MAME's registers see it: docs/status.md), judged by krom's photo at era3-12.
+  alignment. LWL, and LWR when it loads the whole word, sign-extend the merged word from
+  bit 31 as the 64-bit Operation says. LWR's table marks the upper half "not affected (in
+  32-bit mode)" where bit 31 is not loaded (p.466): this core keeps bits 63-32 there
+  (TEST ROM: nemu64-test rdram "LWR"; decision 40, era3-28; until then it sign-extended,
+  a HYPOTHESIS).
 - **SWL/SWR/SDL/SDR** store only the bytes the manual's tables name: a run of 1-4 (or
   1-8) contiguous bytes inside the aligned word (doubleword), through ``_write_part``
   (one access). How an uncached partial doubleword crosses SysAD is HYPOTHESIS (two
@@ -128,10 +129,13 @@ class LoadStore:
         vaddr = address(gpr[(op >> 21) & 31], op)
         shift = (3 - (vaddr & 3)) << 3
         word = self._read32(vaddr & 0xFFFFFFFFFFFFFFFC)
-        kept = gpr[rt] & M32 & ~(M32 >> shift)
-        # HYPOTHESIS: sign-extended from bit 31 even where the table says "not affected
-        # (in 32-bit mode)" (p.466; module docstring).
-        gpr[rt] = sext32(kept | (word >> shift))
+        if shift:
+            # Part of a word: bits 63-32 of rt are not affected, as the table says (p.466;
+            # TEST ROM: nemu64-test 9a8b9f7 rdram "LWR" offsets 0-2 keep 0xFEDCBA98 above;
+            # decision 40, era3-28. It was a HYPOTHESIS that they were sign-extended.)
+            gpr[rt] = (gpr[rt] & ~(M32 >> shift) & M64) | (word >> shift)
+        else:
+            gpr[rt] = sext32(word)  # the whole word: sign-extended (TEST ROM: offset 3)
 
     def _op_ldl(self, op):
         """LDL rt, offset(base) (UM p.444): as LWL on the aligned doubleword (table
@@ -168,7 +172,7 @@ class LoadStore:
         start to the address."""
         gpr = self.gpr
         vaddr = address(gpr[(op >> 21) & 31], op)
-        self._write_part(vaddr & 0xFFFFFFFFFFFFFFFC, (vaddr & 3) + 1, gpr[(op >> 16) & 31])
+        self._write_part(vaddr, (vaddr & 3) + 1, gpr[(op >> 16) & 31], 1)
 
     def _op_sdl(self, op):
         """SDL rt, offset(base) (UM p.495): as SWL on the aligned doubleword."""
@@ -181,7 +185,7 @@ class LoadStore:
         """SDR rt, offset(base) (UM p.498): as SWR on the aligned doubleword."""
         gpr = self.gpr
         vaddr = address(gpr[(op >> 21) & 31], op)
-        self._write_part(vaddr & 0xFFFFFFFFFFFFFFF8, (vaddr & 7) + 1, gpr[(op >> 16) & 31])
+        self._write_part(vaddr, (vaddr & 7) + 1, gpr[(op >> 16) & 31], 1)
 
     # -- linked loads and conditional stores ---------------------------------------------
 

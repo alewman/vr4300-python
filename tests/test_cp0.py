@@ -503,3 +503,106 @@ def test_nmi_before_a_delay_slot_points_errorepc_at_the_branch():
     core.nmi()
     core.step()
     assert core.cp0[ERROREPC] == ENTRY and core.pc == 0xFFFFFFFFBFC00000
+
+
+# -- COP2: no coprocessor on the N64, its moves on one latch (nemu64-test cop_unusable) ----
+
+
+def cop2(rs, rt=0, rd=0):
+    return (0x12 << 26) | (rs << 21) | (rt << 16) | (rd << 11)
+
+
+def test_cop2_moves_share_one_64_bit_latch_whatever_the_register():
+    """nemu64-test 9a8b9f7 cop_unusable "MFC2/MTC2/DMFC2/DMTC2" (TEST ROM)."""
+    value = 0x0123456789ABCDEF
+    words = [cop2(4, T0, 5), cop2(0, A0, 6), cop2(1, A1, 31), cop2(5, T0, 7), cop2(0, T1, 30)]
+    core, _ = core_at(words, status=0x44000000, r8=value)  # CU2 set
+    steps(core, 3)  # MTC2 t0, $5; MFC2 a0, $6; DMFC2 a1, $31
+    assert core.gpr[A0] == 0xFFFFFFFF89ABCDEF and core.gpr[A1] == value
+    core.gpr[T0] = 0x1122334455667788
+    steps(core, 2)  # DMTC2 t0, $7; MFC2 t1, $30
+    assert core.gpr[T1] == 0x0000000055667788 and core.cop2_latch == 0x1122334455667788
+    assert core.exc_code == -1 and core.pc == ENTRY + 20
+
+
+def test_cop2_without_cu2_is_unusable_and_its_reserved_rows_raise_ri_with_ce_2():
+    """CU2 clear: Coprocessor Unusable, CE = 2; CU2 set: CFC2/CTC2 raise nothing,
+    DCFC2/DCTC2 and a computational COP2 row raise RI with CE = 2 (TEST ROM: nemu64-test
+    cop_unusable). COP3 raises RI with CE = 0 (TEST ROM)."""
+    core, _ = core_at([cop2(0, T0, 1)])
+    core.step()
+    assert excode(core) == 11 and (core.cp0[CAUSE] >> 28) & 3 == 2
+    for word, code in ((cop2(2, T0, 6), -1), (cop2(6, T0, 6), -1), (cop2(3, T0, 6), 10),
+                       (cop2(7, T0, 6), 10), (cop2(0x10), 10)):  # fmt: skip
+        core, _ = core_at([word], status=0x44000000)
+        core.step()
+        if code < 0:
+            assert core.pc == ENTRY + 4
+        else:
+            assert core.pc == GENERAL and excode(core) == code
+            assert (core.cp0[CAUSE] >> 28) & 3 == 2
+    core, _ = core_at([0x13 << 26], status=0x84000000)  # COP3 with CU3 set
+    core.step()
+    assert excode(core) == 10 and (core.cp0[CAUSE] >> 28) & 3 == 0
+
+
+def test_bc0_is_never_taken_and_its_slot_is_a_delay_slot():
+    """nemu64-test exception_instructions COP0_RECOGNISED_RS: BC0 raises nothing and "is
+    never taken" (TEST ROM comment; decision 20)."""
+    bc0 = [cop0(8, rt, 0) | 0x10 for rt in range(4)]  # BC0F/BC0T/BC0FL/BC0TL, offset 16
+    for word, nullified in zip(bc0, (0, 0, 1, 1)):
+        core, _ = core_at([word, NOP, NOP])
+        core.step()
+        assert core.exc_code == -1 and core.pc == ENTRY + (8 if nullified else 4)
+        core.step()
+        assert core.pc == ENTRY + 8 + 4 * nullified
+
+
+def test_an_exception_in_a_not_taken_branchs_slot_sets_bd():
+    """nemu64-test address_error_exception "Unaligned LW exception (delay slot)": BNE never
+    taken, LW misaligned in its slot: Cause 0x80000010, EPC at the BNE (TEST ROM; UM 6.3.6)."""
+    core, _ = core_at([(5 << 26) | (1 << 21) | (1 << 16) | 2, lw(0, A0), NOP], r4=0x80002001)
+    steps(core, 2)
+    assert core.cp0[CAUSE] & 0x8000007C == 0x80000010 and core.cp0[EPC] == ENTRY
+    assert core.pc == GENERAL
+
+
+def test_a_wide_address_in_32_bit_mode_raises_address_error():
+    """nemu64-test address_error_exception "LW/SW with address not sign extended": in
+    32-bit kernel mode 0x00000000_80xxxxxx is AdEL/AdES, BadVAddr all 64 bits (TEST ROM)."""
+    for word, code in ((lw(0, A0), 4), (sw(0, A0), 5)):
+        core, _ = core_at([word], r4=0x0000000080002000)
+        core.step()
+        assert excode(core) == code and core.cp0[BADVADDR] == 0x0000000080002000
+
+
+def test_swr_tlb_miss_reports_its_own_address():
+    """nemu64-test tlb "Store misaligned after 4k page, expect TLBS": SWR at page + 1 gives
+    TLBS with BadVAddr page + 1, not the word's start (TEST ROM)."""
+    swr = (0x2E << 26) | (A0 << 21)
+    core, _ = core_at([swr], r4=0x12345001)
+    core.cp0[ENTRYHI] = 0x55  # an ASID no zeroed entry matches
+    core.step()
+    assert excode(core) == 3 and core.cp0[BADVADDR] == 0x12345001
+
+
+def test_address_error_writes_entryhi_vpn2():
+    """nemu64-test tlb64 "LW TLB Miss or Address Exception (64 bit addressing mode)": an
+    address beyond xkuseg's 2^40 raises AdEL and EntryHi takes R and VPN2 (TEST ROM)."""
+    core, _ = core_at([lw(0, A0)], status=0x240000E0, r4=0x1000020FFF4)  # KX, SX, UX
+    core.cp0[ENTRYHI] = 0x12
+    core.step()
+    assert excode(core) == 4 and core.cp0[ENTRYHI] == 0x20E012
+
+
+def test_a_link_in_a_jumps_delay_slot_links_to_the_jumps_target_plus_4():
+    """nemu64-test jumps "JAL: Within delay slot of J": RA = J's target + 4, and J's
+    target runs next (TEST ROM; decision 39)."""
+    j = (2 << 26) | (((ENTRY + 0x40) >> 2) & 0x03FFFFFF)
+    jal = (3 << 26) | (((ENTRY + 0x80) >> 2) & 0x03FFFFFF)
+    core, _ = core_at([j, jal] + [NOP] * 40)
+    steps(core, 2)
+    assert core.gpr[31] == ENTRY + 0x44 and core.pc == ENTRY + 0x40
+    core, _ = core_at([jal, NOP])  # outside a slot: PC + 8
+    core.step()
+    assert core.gpr[31] == ENTRY + 8

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """System handlers: the figure's reserved cells, SYNC (rung 0); the CP0 moves and ERET
-(rung 1); CFC0/CTC0 and the TLB operations (rung 2); CACHE without caches; COP2 later.
+(rung 1); CFC0/CTC0 and the TLB operations (rung 2); CACHE without caches; the COP2
+moves on their latch and COP2's reserved rows (n64-python's nemu64-test run, 2026-12-07).
 
 MFC0/MTC0 and DMFC0/DMTC0 reach CP0 through the primitives ``_cp0_read`` and
 ``_cp0_write``, the TLB operations through ``_tlb_read``, ``_tlb_write`` and
@@ -11,7 +12,7 @@ The hazards (UM chapter 19) are rung 6's.
 Every handler keeps to docs/handler-subset.md (checked by tests/test_handler_subset.py).
 """
 
-from ._bits import sext32
+from ._bits import M64, sext32
 
 #: Cause.ExcCode values (UM Table 6-2, p.172; DOC).
 EXC_RI = 10
@@ -31,7 +32,14 @@ class System:
         xi "cause a reserved instruction exception on only VR4300 processors" (CP0 function
         10h). Figure 17-3's asterisk (COP1 BC rt 4-31) is the same (p.614). DOC.
         """
-        self._exception(EXC_RI)
+        if (op >> 26) == 0x12:
+            # A reserved row of the COP2 tables (DCFC2, DCTC2, ...) with CU2 set: Cause.CE
+            # = 2 (TEST ROM: nemu64-test cop_unusable, DCFC2/DCTC2; HYPOTHESIS for the
+            # rows it does not run). COP3's opcode is a primary-table cell: CE = 0 (TEST
+            # ROM: its COP3 rows).
+            self._cop_reserved(2)
+        else:
+            self._exception(EXC_RI)
 
     def _phi(self, op):
         """A phi cell of the CP0 Function table: "invalid but do not cause reserved
@@ -45,6 +53,74 @@ class System:
     def _op_sync(self, op):
         """SYNC (UM p.524): "executed as a NOP on the VR4300" (DOC). Its stype bits are not
         looked at."""
+
+    # -- BC0: a condition branch on a coprocessor condition the VR4300 never raises ------
+    #
+    # "BC0 (rs=8), a coprocessor-condition branch that is never taken" (TEST ROM comment:
+    # nemu64-test 9a8b9f7 exception_instructions/reserved.rs COP0_RECOGNISED_RS; its test
+    # asserts only that BC0F with offset 0 raises nothing). Read as: no branch is taken,
+    # whichever sense; BC0FL and BC0TL then nullify their slot as any likely branch not
+    # taken does. HYPOTHESIS for the sense (a BC0T never taken means the condition reads
+    # false, which would make BC0F always taken; the comment says never taken for BC0, and
+    # no judge we hold tells them apart). Decision 20, era3-28.
+
+    def _op_bc0f(self, op):
+        """BC0F offset (UM p.377): never taken (block comment); the slot is a delay slot."""
+        self.delay_target = (self.pc + 8) & M64
+
+    def _op_bc0t(self, op):
+        """BC0T offset (UM p.381): never taken (block comment); the slot is a delay slot."""
+        self.delay_target = (self.pc + 8) & M64
+
+    def _op_bc0fl(self, op):
+        """BC0FL offset (UM p.379): never taken, so the delay slot is nullified."""
+        self.nullify = 1
+
+    def _op_bc0tl(self, op):
+        """BC0TL offset (UM p.384): never taken, so the delay slot is nullified."""
+        self.nullify = 1
+
+    # -- COP2: no coprocessor on the N64, but its moves exist ------------------------------
+    #
+    # With CU2 set, MFC2, DMFC2, CFC2, MTC2, DMTC2 and CTC2 raise nothing and move through
+    # one 64-bit latch, whatever register they name (TEST ROM: nemu64-test 9a8b9f7
+    # cop_unusable, "COP2Usable (...)" and "MFC2/MTC2/DMFC2/DMTC2": after MTC2 or DMTC2 of
+    # 0x0123456789ABCDEF to any register, MFC2 of any register reads 0xFFFFFFFF89ABCDEF and
+    # DMFC2 0x0123456789ABCDEF, so MTC2 also latches all 64 bits). CFC2 and CTC2 on the
+    # same latch as MFC2 and MTC2: HYPOTHESIS (the ROM checks only that they raise
+    # nothing). LWC2/LDC2/SWC2/SDC2 and BC2 stay unbuilt (the ROM's LWC2 test is "poorly
+    # understood" and not in its base build).
+
+    def _op_mfc2(self, op):
+        """MFC2 rt, rd (UM p.470): the latch's low word, sign-extended (TEST ROM)."""
+        self.gpr[(op >> 16) & 31] = sext32(self.cop2_latch & 0xFFFFFFFF)
+
+    def _op_dmfc2(self, op):
+        """DMFC2 rt, rd (UM Figure 16-1 only): all 64 bits of the latch (TEST ROM)."""
+        self.gpr[(op >> 16) & 31] = self.cop2_latch
+
+    def _op_cfc2(self, op):
+        """CFC2 rt, rd (UM p.406): as MFC2 (HYPOTHESIS; no exception: TEST ROM)."""
+        self.gpr[(op >> 16) & 31] = sext32(self.cop2_latch & 0xFFFFFFFF)
+
+    def _op_mtc2(self, op):
+        """MTC2 rt, rd (UM p.475): all 64 bits of rt into the latch (TEST ROM)."""
+        self.cop2_latch = self.gpr[(op >> 16) & 31]
+
+    def _op_dmtc2(self, op):
+        """DMTC2 rt, rd (UM Figure 16-1 only): all 64 bits of rt into the latch (TEST ROM)."""
+        self.cop2_latch = self.gpr[(op >> 16) & 31]
+
+    def _op_ctc2(self, op):
+        """CTC2 rt, rd (UM p.408): as MTC2 (HYPOTHESIS; no exception: TEST ROM)."""
+        self.cop2_latch = self.gpr[(op >> 16) & 31]
+
+    def _op_cop2(self, op):
+        """COP2 cofun (UM p.407) with CU2 set: no coprocessor answers, Reserved Instruction
+        with Cause.CE = 2 (TEST ROM: nemu64-test cop_unusable's notes, "Illegal COP2
+        instructions (while enabled) fire RI, with cop-index = 2"; OBSERVED there, no
+        computational COP2 row is in its base build)."""
+        self._cop_reserved(2)
 
     def _op_cache(self, op):
         """CACHE op, offset(base) (UM p.402): an operation on the instruction or data cache

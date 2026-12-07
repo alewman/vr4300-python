@@ -23,7 +23,11 @@ not a handler module. Rung 3 (era3-27, 2026-12-04) added the FPU handlers (`_fpu
 with: the second pure module `_softfloat.py` (the integer soft-float), the primitive `_fr`
 (Status.FR, read-only, the FPU family only), `fcr0` readable, and the first **shared
 methods** (`_fs`, `_fgr_read32`, `_fgr_write32`, `_fgr64`, `_fpu_store`: the FPU's register
-views and its end of operation, linted as handlers are).
+views and its end of operation, linted as handlers are). n64-python's nemu64-test run (era3-28, 2026-12-07)
+added the state `cop2_latch` (read by MFC2/DMFC2/CFC2, written by MTC2/DMTC2/CTC2 only)
+and the control primitive `_cop_reserved(z)` (Reserved Instruction with Cause.CE = z,
+called by `_reserved` and `_op_cop2` only); BC0F/BC0T/BC0FL/BC0TL write `delay_target`
+or `nullify` as the other branches do.
 
 ## What a handler is
 
@@ -55,6 +59,7 @@ views and its end of operation, linted as handlers are).
 | `fpr[0..31]` | yes | by subscript only | the FPU family |
 | `fcr0` | yes | no | CFC1 (rung 3) |
 | `fcr31` | yes | yes | the FPU family |
+| `cop2_latch` | yes | yes | the COP2 moves only (era3-28) |
 | `delay_target` | no | yes | the branches and jumps only (the target after the delay slot) |
 | `nullify` | no | yes | the likely branches only (not taken: skip the delay slot) |
 | `return_target` | no | yes | ERET only (the PC continues there at once, no delay slot) |

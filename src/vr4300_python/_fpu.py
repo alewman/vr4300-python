@@ -204,11 +204,15 @@ class Fpu:
         """BC1F offset (UM p.561): branch when FCR31.C is 0."""
         if not self.fcr31 & FCR31_C:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bc1t(self, op):
         """BC1T offset (UM p.563): branch when FCR31.C is 1."""
         if self.fcr31 & FCR31_C:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bc1fl(self, op):
         """BC1FL offset (UM p.562): as BC1F; the delay slot is nullified when not taken."""

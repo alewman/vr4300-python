@@ -277,6 +277,10 @@ def classify(
     if RUNG2 and diff == {CAUSE} and (mame[CAUSE] ^ core[CAUSE]) & ~0xB0000000 == 0:
         if before[SR] & 2 and core[CAUSE] >> 31 == before[CAUSE] >> 31 != mame[CAUSE] >> 31:
             return BD_KEPT
+    if RUNG2 and EPC in diff and diff <= {EPC, CAUSE} and core[EPC] == (mame[EPC] - 4) & M64:
+        if core[CAUSE] >> 31 and not mame[CAUSE] >> 31:
+            if (mame[CAUSE] ^ core[CAUSE]) & ~0xB0000000 == 0:
+                return NOT_TAKEN_SLOT
     if RUNG3 and diff == {FPU + 32} and primary == 0x11:
         fcr31 = FPU + 32
         unchanged = (mame[fcr31] ^ before[fcr31]) & FCR31_STATUS == 0
@@ -372,6 +376,15 @@ XTLB_VECTOR = (
 BD_KEPT = (
     "an exception with EXL set: MAME clears Cause.BD, the core keeps it with EPC (UM Figure "
     "6-14, krom's ExceptionTLBReadMissNestedDelay picture)"
+)
+
+#: era3-28 (OBSERVED, MAME 0.285): an exception in the delay slot of a conditional branch
+#: that was not taken: MAME takes it as outside any slot (EPC at the faulting instruction,
+#: BD clear), the core sets BD with EPC at the branch (UM 6.3.6; TEST ROM: nemu64-test
+#: "Syscall (delay slot)", "Unaligned LW exception (delay slot)", decision 34).
+NOT_TAKEN_SLOT = (
+    "an exception in a not-taken branch's delay slot: MAME clears Cause.BD and points EPC "
+    "at the instruction, the core sets BD with EPC at the branch (decision 34, nemu64-test)"
 )
 
 

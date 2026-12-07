@@ -164,6 +164,13 @@ def _figure(name: str, cell: Cell) -> str:
 def _reserved(table: str, key: int, cell: Cell, figure: str) -> Form:
     if figure.startswith("17-3") and cell.mark == "g":
         handler, family = FPU_UNIMPLEMENTED, "fpu"
+    elif table == "cop1_rt":
+        # BC1 with rt 4-31: the figure's asterisk says Reserved Instruction (p.614), but
+        # with CU1 set the console raises the FPU's unimplemented operation (TEST ROM:
+        # nemu64-test 9a8b9f7 exception_instructions/reserved.rs, "the BC1 reserved branch
+        # conditions" among "Reserved COP1 encodings raise FPE (unimplemented)"; found by
+        # n64-python's run, era3-28, decision 38).
+        handler, family = FPU_UNIMPLEMENTED, "fpu"
     else:
         handler = RESERVED_HANDLER[cell.mark]
         family = "system"

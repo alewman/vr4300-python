@@ -29,7 +29,7 @@ from ._muldiv import MulDiv
 from ._shift import Shift
 from ._system import System
 from ._trap import Trap
-from .bus import FETCH, LOAD, STORE, SysAD, sclocks_to_half_pclocks
+from .bus import FETCH, LOAD, STORE, SysAD, drive, sclocks_to_half_pclocks
 from .cp0 import CP0
 from .state import ChipState
 
@@ -118,6 +118,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.delay_target = -1
         self.nullify = 0
         self.return_target = -1
+        self.next_pc = 0
         self.ll_bit = 0
         self.cp0 = [0] * 32
         self.cp0_latch = 0
@@ -126,6 +127,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.fpr = [0] * 32
         self.fcr0 = FCR0_N64
         self.fcr31 = 0
+        self.cop2_latch = 0
         self.exc_code = -1
         self.exc_refill = 0
         self.exc_ce = 0
@@ -166,6 +168,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.nmi_pending = 0
         self.fpr[:] = [0] * 32
         self.fcr31 = 0
+        self.cop2_latch = 0  # HYPOTHESIS: its power-on value is unknown (no judge reads it)
         self.exc_code = -1
         self.exc_refill = self.exc_ce = 0
         self.pc = RESET_VECTOR
@@ -175,8 +178,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             gpr=tuple(self.gpr), hi=self.hi, lo=self.lo, pc=self.pc,
             delay_target=self.delay_target, ll_bit=self.ll_bit, cp0=tuple(self.cp0),
             cp0_latch=self.cp0_latch, tlb=tuple(self.tlb), nmi_pending=self.nmi_pending,
-            fpr=tuple(self.fpr), fcr0=self.fcr0, fcr31=self.fcr31, exc_code=self.exc_code,
-            time=self.time,
+            fpr=tuple(self.fpr), fcr0=self.fcr0, fcr31=self.fcr31,
+            cop2_latch=self.cop2_latch, exc_code=self.exc_code, time=self.time,
         )  # fmt: skip
 
     def restore(self, state: ChipState) -> None:
@@ -190,6 +193,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.nmi_pending = state.nmi_pending
         self.fpr[:] = state.fpr
         self.fcr0, self.fcr31 = state.fcr0, state.fcr31
+        self.cop2_latch = state.cop2_latch
         self.exc_code, self.time = state.exc_code, state.time
 
     # -- the step ----------------------------------------------------------------------
@@ -217,6 +221,9 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             self._enter_exception(pc, target >= 0)
             return
         start = self.time
+        # the address of the instruction after this one in execution order (the link
+        # forms' base: _branch.py; TEST ROM, decision 39)
+        self.next_pc = target if target >= 0 else (pc + 4) & M64
         self.delay_target = -1
         self.nullify = 0
         self.return_target = -1
@@ -281,6 +288,15 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         if self.exc_code < 0:
             self.exc_code = code
 
+    def _cop_reserved(self, z: int) -> None:
+        """Reserved Instruction raised by coprocessor ``z``'s instruction, with Cause.CE =
+        ``z``: nemu64-test 9a8b9f7 ``cop_unusable`` ("Illegal COP2 instructions (while
+        enabled) fire RI, with cop-index = 2"; DCFC2 and DCTC2 with CU2 set; TEST ROM).
+        A control primitive for the system family (docs/handler-subset.md)."""
+        if self.exc_code < 0:
+            self.exc_code = EXC_RI
+            self.exc_ce = z
+
     def _fr(self) -> int:
         """Status.FR (bit 26: UM 6.3.5, Figure 6-5; DOC): 1 when the FPU has 32 registers
         of 64 bits, 0 for the R4000 pairing (_fpu.py). A read-only view of CP0 for the FPU
@@ -341,7 +357,9 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         if size == 8:
             sclocks = self.bus.block_write(paddr, ((value >> 32) & M32, value & M32), STORE)
         else:
-            sclocks = self.bus.write(paddr, size, value & ((1 << (8 * size)) - 1), STORE)
+            sclocks = self.bus.write(
+                paddr, size, value & ((1 << (8 * size)) - 1), STORE, drive(value, paddr, size)
+            )
         self._charge(sclocks)
 
     # The bus methods a handler may call (docs/handler-subset.md): one data access each,
@@ -373,27 +391,42 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
     def _write64(self, vaddr: int, value: int) -> None:
         self._write(vaddr, 8, value)
 
-    def _write_part(self, vaddr: int, size: int, value: int) -> None:
+    def _write_part(self, vaddr: int, size: int, value: int, ending: int = 0) -> None:
         """SWL/SWR/SDL/SDR: store the low ``size`` bytes of ``value`` at ``vaddr``, a run
-        that stays inside one aligned doubleword (the handler guarantees it). One data
-        access; no Address Error for alignment (a TLB exception may be raised). A run
+        that stays inside one aligned doubleword (the handler guarantees it); with
+        ``ending`` set (SWR, SDR) the run is the ``size`` bytes that end at ``vaddr``. The
+        instruction's own address is the one translated, so a TLB exception's BadVAddr
+        is it, not the run's start (TEST ROM: nemu64-test 9a8b9f7 tlb "Store misaligned
+        after 4k page, expect TLBS": SWR at page + 1, BadVAddr page + 1; era3-28). One
+        data access; no Address Error for alignment (a TLB exception may be raised). A run
         inside one word is one single write of 1-4 bytes (UM Table 12-9); a run across
         both words of the doubleword is two single writes, high word first: HYPOTHESIS
         (UM chapter 12 names no 5-7 byte transfer; the D-cache, rung 4, takes these
         stores on cached addresses)."""
         vaddr &= M64
         paddr = self._translate(vaddr, 1)
-        if paddr < 0 or (self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 1)):
+        if paddr < 0:
+            return
+        if ending:
+            paddr -= size - 1  # the run's first byte, in the same word or doubleword
+        if self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 1):
             return
         first = 4 - (paddr & 3)
+        bus = self.bus
         if size > first:
             rest = size - first
-            sclocks = self.bus.write(
-                paddr, first, (value >> (8 * rest)) & ((1 << (8 * first)) - 1), STORE
+            high = value >> (8 * rest)
+            sclocks = bus.write(
+                paddr, first, high & ((1 << (8 * first)) - 1), STORE, drive(high, paddr, first)
             )
-            sclocks += self.bus.write(paddr + first, rest, value & ((1 << (8 * rest)) - 1), STORE)
+            sclocks += bus.write(
+                paddr + first, rest, value & ((1 << (8 * rest)) - 1), STORE,
+                drive(value, paddr + first, rest),
+            )  # fmt: skip
         else:
-            sclocks = self.bus.write(paddr, size, value & ((1 << (8 * size)) - 1), STORE)
+            sclocks = bus.write(
+                paddr, size, value & ((1 << (8 * size)) - 1), STORE, drive(value, paddr, size)
+            )
         self._charge(sclocks)
 
     # -- conveniences for tests and hosts ----------------------------------------------

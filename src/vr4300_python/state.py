@@ -6,7 +6,7 @@ of 2026-11-25, handoff-brief "Snapshots"). Rung 0 holds the architectural regist
 branch-delay state, the pending exception and the time; each later rung adds its state
 here in the same commit (the TLB at rung 2, the caches and write buffer at rung 4, the
 pipeline's stall state at rung 5; rung 2 added the TLB, the reserved registers' latch and
-a pending NMI), and tests/test_state.py checks that every attribute of
+a pending NMI; the COP2 moves' latch came with n64-python's nemu64-test run), and tests/test_state.py checks that every attribute of
 the chip is in the snapshot, so nothing is left out by accident.
 """
 
@@ -30,6 +30,7 @@ class ChipState:
     fpr: tuple[int, ...]  # 32 FPU registers, 64 bits each (FGR0-FGR31, UM 7.2)
     fcr0: int  # FPU Implementation/Revision
     fcr31: int  # FPU Control/Status
+    cop2_latch: int  # the 64-bit value the COP2 moves write and read (no COP2 on the N64)
     exc_code: int  # -1, or the ExcCode an instruction raised and step() has not yet taken
     time: int  # half-PClocks since construction
 

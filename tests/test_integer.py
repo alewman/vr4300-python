@@ -258,8 +258,8 @@ def test_loads_extend():
         (0x22, 1, 0x00000000112233BB),  # LWL 1 (UM p.461's example: 1 2 3 D)
         (0x22, 3, 0x0000000033BBBBBB),
         (0x26, 3, 0x0000000000112233),  # LWR 3: the whole word
-        (0x26, 0, 0xFFFFFFFFBBBBBB00),  # LWR 0: one byte, bits 31-8 kept, sign-extended
-        (0x26, 4, 0xFFFFFFFFBBBBBB44),  # LWR 4 (p.464's example: A B C 4)
+        (0x26, 0, 0xAAAAAAAABBBBBB00),  # LWR 0: one byte; bits 63-8 kept (nemu64-test rdram)
+        (0x26, 4, 0xAAAAAAAABBBBBB44),  # LWR 4 (p.464's example: A B C 4)
         (0x1A, 0, 0x0011223344556677),  # LDL 0
         (0x1A, 3, 0x33445566_77BBBBBB),  # LDL 3
         (0x1B, 7, 0x0011223344556677),  # LDR 7

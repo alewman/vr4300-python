@@ -135,9 +135,10 @@ def test_reserved_cells_raise_what_the_key_says():
     assert CP0_FUNCTION[0x10].handler == "_reserved" and CP0_FUNCTION[0x10].marks == "x"
     assert _count(CP0_FUNCTION, "_phi") == 64 - 6  # all but TLBR TLBWI TLBWR TLBP ERET xi
     # Figure 17-3: the rs gammas (03h, 07h, 09h-0Fh, 12h, 13h, 16h-1Fh) are the FPU's
-    # unimplemented operation; the br asterisks (04h-1Fh) are RI.
+    # unimplemented operation; the br asterisks (04h-1Fh) say RI, but the console raises
+    # the unimplemented operation there too (TEST ROM: nemu64-test, decision 38).
     assert _count(COP_RS[1], "_fpu_unimplemented") == 9 + 12
-    assert _count(COP_RT[1], "_reserved") == 28
+    assert _count(COP_RT[1], "_fpu_unimplemented") == 28
     for table in COP1_FMT.values():
         gammas = sum(f.marks == "g" for f in table)
         assert gammas == 64 - 16 - 4 - 16  # function rows 2, 3, 5 and 4's four gammas

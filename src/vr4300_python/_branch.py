@@ -4,7 +4,12 @@
 UM chapter 16 (tier 2, DOC) and UM 4.2: every jump and branch has one delay slot, the
 instruction after it, which runs before the target. A handler that takes its branch
 writes ``delay_target`` (the address the delay slot leads to); ``step()`` moves the PC
-there after the next instruction. The "likely" forms (BEQL, BNEL, BLEZL, BGTZL, BLTZL,
+there after the next instruction. A conditional branch that is not taken (and not a
+likely form) writes the fall-through address, PC + 8, so the next instruction is still a
+delay slot: an exception there sets Cause.BD and EPC points at the branch (UM 6.3.6,
+p.170, DOC; TEST ROM: nemu64-test 9a8b9f7 address_error_exception "Unaligned LW
+exception (delay slot)", an LW after a BNE that is never taken: Cause 0x80000010, EPC
+at the BNE; found by n64-python's nemu64-test run, 2026-12-07). The "likely" forms (BEQL, BNEL, BLEZL, BGTZL, BLTZL,
 BGEZL, BLTZALL, BGEZALL) **nullify** the delay slot when not taken (BEQL p.386: "If the
 conditional branch is not taken, the instruction in the branch delay slot is nullified"):
 the handler writes ``nullify`` and ``step()`` skips the slot.
@@ -12,7 +17,12 @@ the handler writes ``nullify`` and ``step()`` skips the slot.
 A branch target is the delay slot's address plus the 16-bit offset shifted left two and
 sign-extended (BEQ p.385); a J/JAL target replaces bits 27-0 of the delay slot's address
 (J p.435). The link forms write the address after the delay slot (PC + 8) to r31 (or rd
-for JALR) whether or not they branch (BLTZAL p.396: "unconditionally"). JALR reads rs
+for JALR) whether or not they branch (BLTZAL p.396: "unconditionally"). More exactly they
+write ``next_pc + 4``, the address after the instruction that follows them in execution
+order: PC + 8 normally, but a link instruction in the delay slot of a taken jump or branch
+links to that jump's target + 4 (TEST ROM: nemu64-test 9a8b9f7 jumps, "JAL: Within delay
+slot of J" (RA = target + 4), "... of JALR", "JALR: Within delay slot of JALR", "BGEZAL:
+Within delay slot of J, but not taken"; found by n64-python's run, era3-28, decision 39). JALR reads rs
 before it writes rd (the target is the old value when rs == rd: the manual's Operation,
 p.437, reads ``temp <- GPR[rs]`` first).
 
@@ -38,7 +48,7 @@ class Branch:
 
     def _op_jal(self, op):
         """JAL target (UM p.436): r31 gets the address after the delay slot."""
-        self.gpr[31] = (self.pc + 8) & M64
+        self.gpr[31] = (self.next_pc + 4) & M64
         self.delay_target = ((self.pc + 4) & 0xFFFFFFFFF0000000) | ((op & 0x03FFFFFF) << 2)
 
     def _op_jr(self, op):
@@ -49,7 +59,7 @@ class Branch:
         """JALR rd, rs (UM p.437): rs read before rd is written."""
         gpr = self.gpr
         target = gpr[(op >> 21) & 31]
-        gpr[(op >> 11) & 31] = (self.pc + 8) & M64
+        gpr[(op >> 11) & 31] = (self.next_pc + 4) & M64
         self.delay_target = target
 
     # -- conditional branches ------------------------------------------------------------
@@ -59,48 +69,64 @@ class Branch:
         gpr = self.gpr
         if gpr[(op >> 21) & 31] == gpr[(op >> 16) & 31]:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bne(self, op):
         """BNE rs, rt, offset (UM p.399)."""
         gpr = self.gpr
         if gpr[(op >> 21) & 31] != gpr[(op >> 16) & 31]:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_blez(self, op):
         """BLEZ rs, offset (UM p.393): signed 64-bit rs <= 0."""
         if s64(self.gpr[(op >> 21) & 31]) <= 0:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bgtz(self, op):
         """BGTZ rs, offset (UM p.391): signed 64-bit rs > 0."""
         if s64(self.gpr[(op >> 21) & 31]) > 0:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bltz(self, op):
         """BLTZ rs, offset (UM p.395): rs < 0 (bit 63 set)."""
         if self.gpr[(op >> 21) & 31] >> 63:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bgez(self, op):
         """BGEZ rs, offset (UM p.387): rs >= 0 (bit 63 clear)."""
         if not self.gpr[(op >> 21) & 31] >> 63:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bltzal(self, op):
         """BLTZAL rs, offset (UM p.396): r31 written whether or not the branch is taken."""
         gpr = self.gpr
         taken = gpr[(op >> 21) & 31] >> 63
-        gpr[31] = (self.pc + 8) & M64
+        gpr[31] = (self.next_pc + 4) & M64
         if taken:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     def _op_bgezal(self, op):
         """BGEZAL rs, offset (UM p.388): r31 written whether or not the branch is taken."""
         gpr = self.gpr
         taken = not gpr[(op >> 21) & 31] >> 63
-        gpr[31] = (self.pc + 8) & M64
+        gpr[31] = (self.next_pc + 4) & M64
         if taken:
             self.delay_target = branch_target(self.pc, op)
+        else:  # not taken: the next instruction is still the delay slot (BD, EPC)
+            self.delay_target = (self.pc + 8) & M64
 
     # -- likely branches: the delay slot is nullified when not taken ---------------------
 
@@ -152,7 +178,7 @@ class Branch:
         """BLTZALL rs, offset (UM p.397): r31 written unconditionally."""
         gpr = self.gpr
         taken = gpr[(op >> 21) & 31] >> 63
-        gpr[31] = (self.pc + 8) & M64
+        gpr[31] = (self.next_pc + 4) & M64
         if taken:
             self.delay_target = branch_target(self.pc, op)
         else:
@@ -162,7 +188,7 @@ class Branch:
         """BGEZALL rs, offset (UM p.389): r31 written unconditionally."""
         gpr = self.gpr
         taken = not gpr[(op >> 21) & 31] >> 63
-        gpr[31] = (self.pc + 8) & M64
+        gpr[31] = (self.next_pc + 4) & M64
         if taken:
             self.delay_target = branch_target(self.pc, op)
         else:

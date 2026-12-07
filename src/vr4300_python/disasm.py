@@ -107,7 +107,7 @@ def disassemble(op: int, pc: int) -> str:
     form = decode(op)
     if form.table == "cp0_function":
         return _coprocessor(op, pc, form)
-    if form.handler in ("_reserved", ""):
+    if form.handler in ("_reserved", "") or form.marks == "*":  # BC1 rt 4-31: decision 38
         return _line(".word", f"0x{op:08x} /*invalid*/")
     if form.table.startswith("cop") or form.table == "cp0_function":
         return _coprocessor(op, pc, form)

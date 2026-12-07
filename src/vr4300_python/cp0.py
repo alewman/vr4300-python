@@ -206,11 +206,16 @@ class CP0:
         the address (UM 6.4.7), and so do Context's and XContext's BadVPN2 (TEST ROM:
         krom's ExceptionUnaligned pictures, Context 0x00400000 for 0x80000001; nemu64-test
         address_error_exception, Context and XContext "from_virtual_address"; the UM calls
-        them undefined). EntryHi is left as it was (HYPOTHESIS: no judge we hold shows it)."""
+        them undefined). EntryHi's R and VPN2 take it too, as for a TLB exception, ASID
+        kept (TEST ROM: nemu64-test 9a8b9f7 tlb64 "LW TLB Miss or Address Exception (64
+        bit addressing mode)", the address-error rows; era3-28, decision 42; in 32-bit mode
+        by analogy, HYPOTHESIS: no judge reads EntryHi there)."""
         if self.exc_code >= 0:
             return
         self.exc_code = EXC_ADES if store else EXC_ADEL
         self._bad_address(vaddr)
+        cp0 = self.cp0
+        cp0[ENTRYHI] = (vaddr & 0xC00000FFFFFFE000) | (cp0[ENTRYHI] & 0xFF)
 
     def _bad_address(self, vaddr: int) -> None:
         cp0 = self.cp0
@@ -243,10 +248,14 @@ class CP0:
         else:
             wide = status & UX
         if not wide:
-            # 32-bit mode: the address is the sign extension of its bits 31-0 (HYPOTHESIS:
-            # the manual describes 32-bit addresses only; nemu64-test's address-error
-            # group judges a wide address in 32-bit mode, era3-28)
-            vaddr = sext32(vaddr)
+            # 32-bit mode: an address that is not the sign extension of its bits 31-0
+            # raises Address Error, BadVAddr all 64 bits of it (TEST ROM: nemu64-test
+            # 9a8b9f7 address_error_exception "LW/SW with address not sign extended":
+            # 0x00000000_80xxxxxx in 32-bit kernel mode gives AdEL/AdES; found by
+            # n64-python's run, era3-28. Until then this core used bits 31-0 alone.)
+            if vaddr != sext32(vaddr):
+                self._address_error(store, vaddr)
+                return -1
             top = (vaddr >> 29) & 7
             if top < 4:  # kuseg / suseg / useg
                 if kernel and status & ERL:

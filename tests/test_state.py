@@ -16,10 +16,10 @@ from vr4300_python.state import STATE_FIELDS
 SYNC, NOP = 0x0000000F, 0x00000000
 
 #: Attributes of the chip that are not state: its wiring and configuration, the step's
-#: per-instruction scratch (``nullify`` and ``return_target`` are cleared before every
+#: per-instruction scratch (``nullify``, ``return_target`` and ``next_pc`` are set before every
 #: handler; ``exc_refill`` and ``exc_ce`` are set with an exception and cleared by its
 #: entry in the same step) and the dispatch.
-NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "_handlers",
+NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "next_pc", "_handlers",
              "exc_refill", "exc_ce"}  # fmt: skip
 
 
@@ -80,7 +80,8 @@ def test_a_branch_target_is_taken_after_the_delay_slot():
 
 
 def test_unbuilt_handlers_say_their_rung_and_exceptions_are_taken():
-    core, _ = make([0x41000000])  # BC0F: not built (decision 20); LWC1 until rung 3
+    core, _ = make([0x49000000])  # BC2F: not built (no COP2 on the N64; nothing runs it)
+    core.cp0[CP0_STATUS] |= 1 << 30  # CU2: past the coprocessor check
     with pytest.raises(NotImplementedError, match="later rung"):
         core.step()
     core, _ = make([0x0000000E])  # SPECIAL 0Eh: reserved -> RI, taken (rung 2)

@@ -46,11 +46,14 @@ MODULES = tuple(
 )
 
 #: Architectural state a handler may read (UM 3.1, 7.2).
-READABLE = frozenset({"gpr", "hi", "lo", "pc", "ll_bit", "fpr", "fcr0", "fcr31"})
+READABLE = frozenset(
+    {"gpr", "hi", "lo", "pc", "next_pc", "ll_bit", "fpr", "fcr0", "fcr31", "cop2_latch"}
+)
 #: ... and write. ``gpr`` and ``fpr`` only by subscript; ``delay_target`` and ``nullify``
 #: write only.
 WRITABLE = frozenset(
     {"gpr", "hi", "lo", "ll_bit", "fpr", "fcr31", "delay_target", "nullify", "return_target"}
+    | {"cop2_latch"}
 )
 INDEXED = frozenset({"gpr", "fpr"})
 #: The bus methods (``cpu.py``), with the data accesses each makes. ``_write_part`` is the
@@ -64,7 +67,8 @@ BUS = {"_read8": 1, "_read16": 1, "_read32": 1, "_read64": 1,
 #: operations' primitives (``_tlb_read``, ``_tlb_write``, ``_tlb_probe``); from rung 3
 #: Status.FR read by the FPU family (``_fr``).
 CONTROL = {"_exception": 0, "_cp0_read": 0, "_cp0_write": 0, "_set_lladdr": 0,
-           "_tlb_read": 0, "_tlb_write": 0, "_tlb_probe": 0, "_fr": 0}  # fmt: skip
+           "_tlb_read": 0, "_tlb_write": 0, "_tlb_probe": 0, "_fr": 0,
+           "_cop_reserved": 0}  # fmt: skip
 #: Methods the handlers share, linted with the same rules as the handlers (rung 3: the FPU
 #: family's register views and its end of operation, _fpu.py).
 HELPERS = frozenset({"_fs", "_fgr_read32", "_fgr_write32", "_fgr64", "_fpu_store"})
@@ -82,6 +86,7 @@ def _owners() -> dict[str, set[str]]:
         "nullify": branches,
         "ll_bit": {"_op_ll", "_op_lld", "_op_sc", "_op_scd", "_op_eret"},
         "return_target": {"_op_eret"},
+        "cop2_latch": {"_op_mtc2", "_op_dmtc2", "_op_ctc2"},
     }
 
 
@@ -97,6 +102,7 @@ CALL_OWNERS = {
     "_tlb_probe": {"_op_tlbp"},
     "_set_lladdr": {"_op_ll", "_op_lld"},
     "_fr": {f.handler for f in all_forms() if f.family == "fpu"},
+    "_cop_reserved": {"_reserved", "_op_cop2"},
 }
 
 ALLOWED_NODES = (

@@ -99,7 +99,7 @@ class Harness:
             return int.from_bytes(self.ram[paddr : paddr + size], "big"), 1
         return self._other_read(paddr, size), 1
 
-    def write(self, paddr: int, size: int, value: int, kind: int) -> int:
+    def write(self, paddr: int, size: int, value: int, kind: int, word: int = 0) -> int:
         if paddr + size <= RDRAM_SIZE:
             self.ram[paddr : paddr + size] = (value & ((1 << (8 * size)) - 1)).to_bytes(size, "big")
         else:
@@ -123,7 +123,7 @@ class Harness:
     def block_write(self, paddr: int, data: tuple[int, ...], kind: int) -> int:
         base = paddr & ~(4 * len(data) - 1)
         for i, word in enumerate(data):
-            self.write(base + 4 * i, 4, word, kind)
+            self.write(base + 4 * i, 4, word, kind, word)
         return len(data)
 
 
