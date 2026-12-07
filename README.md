@@ -1,6 +1,8 @@
 # vr4300-python
 
-> **Lineage:** **vr4300-python** → vr4300-rust → vr4300-rust-fast (none built yet) ·
+> **Lineage:** **vr4300-python** → [vr4300-rust](../vr4300-rust) (rungs 0-3 transcribed
+> line by line, pinned to `492d6b9`, every rung of its ladder identical: its docs/status.md)
+> → vr4300-rust-fast (planned) ·
 > fixes start in vr4300-python and flow down by merges ·
 > [family charter](https://github.com/alewman/emulator-lineage/blob/main/docs/charter.md)
 
