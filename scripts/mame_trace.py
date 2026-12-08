@@ -19,7 +19,9 @@ before totalcycles; ``--cp0x`` rung 2's CP0 fields; ``--cp1`` FPR0-FPR31 and FCR
 (``--regs-to-trace``: the register lines go into ``T.trace`` instead,
 each before its disassembly line, and error.log holds none). ``--opcode`` prefixes each
 ``T.trace`` line with ``OP=<the instruction word>`` (rung 0: ``scripts/compare_disasm.py`` disassembles the
-same word and compares the text).
+same word and compares the text). With ``--from-reset`` (the PIF boot ROM, console
+firmware) MAME's disassembly goes to /dev/null instead, and ``--opcode`` and
+``--regs-to-trace`` are refused: the firmware is run and observed, never read.
 
 The trace stops after ``--frames`` emulated frames (default 1: about 1.56 M
 VR4300 cycles at 93.75 MHz), then MAME exits. A file-size cap (``--max-mb``)
@@ -76,6 +78,7 @@ def lua_script(
     cp0x: bool = False,
     launcher: bool = False,
     cp1: bool = False,
+    from_reset: bool = False,
 ) -> str:
     # The RSP's symbols are R1-R31 (and V0-V31, 128 bits wide, not printable here).
     rsp = ",".join(f"R{n}" for n in range(1, 32))
@@ -99,7 +102,11 @@ def lua_script(
     # ``noloop`` keeps MAME from collapsing loops (OBSERVED 2026-12-04: without it, a
     # loop's repeats are neither written nor given their action, so register lines go
     # missing).
-    trace = f"trace T.trace,{CPUS[cpu]},noloop,{{{prefix}{log}}}"
+    # From reset the trace runs Nintendo's PIF boot ROM (console firmware: run and observed,
+    # never disassembled or read, Aubrey 2026-12-07), so MAME's disassembly goes to
+    # /dev/null and only the register lines (error.log) reach the disk.
+    target = "/dev/null" if from_reset else "T.trace"
+    trace = f"trace {target},{CPUS[cpu]},noloop,{{{prefix}{log}}}"
     if entry is None:
         start = [f"dbg:command('{trace}')"]
     else:
@@ -173,9 +180,14 @@ def main() -> int:
     parser.add_argument(
         "--from-reset",
         action="store_true",
-        help="trace from reset (includes Nintendo's PIF boot code: never commit or read it)",
+        help="trace from reset (runs Nintendo's PIF boot code: registers to error.log only; "
+        "MAME's disassembly goes to /dev/null)",
     )
     args = parser.parse_args()
+    if args.from_reset and args.cpu == "maincpu" and (args.opcode or args.regs_to_trace):
+        # --opcode would log the PIF ROM's instruction words, --regs-to-trace would mix the
+        # register lines with MAME's disassembly of it: console firmware is never read.
+        parser.error("--from-reset takes neither --opcode nor --regs-to-trace")
     rompath = os.environ.get("MAME_ROMPATH")
     if not rompath:
         print("set MAME_ROMPATH to the folder holding n64.zip")
@@ -204,6 +216,7 @@ def main() -> int:
             args.cp0x,
             args.launcher,
             args.cp1,
+            args.cpu == "maincpu" and args.from_reset,
         ),
         encoding="utf-8",
     )

@@ -41,7 +41,11 @@ instruction** (1,000,000 lines = 1,000,000 cycles), and the entry is reached at 
 3. **Tracing from reset traces Nintendo's PIF ROM and IPL3.** The first run did that (409,804
    disassembly lines into `T.trace`); it was moved unread into the ignored `trash/`. The
    default now starts at the entry point; `--from-reset` exists for boot studies and its
-   output must never be committed or read as a source.
+   output must never be committed or read as a source. Since 2026-12-07 a `--from-reset`
+   run sends MAME's disassembly to /dev/null and refuses `--opcode` and `--regs-to-trace`,
+   so only register lines reach `error.log` (re-measured: 409,804 instructions, as in the
+   first run); the first run's `T.trace` was moved out of the repository, unopened, to
+   /data/backup/firmware-traces-2026-12-07/.
 4. **The RSP trace showed only 20 instructions** over 4 emulated seconds of krom's
    RSPCPUADD (with and without `-nodrc`); the PC sat at 0x18. Not resolved: either the test
    starts the RSP in a way MAME's trace does not follow, or MAME's RSP tracing needs another

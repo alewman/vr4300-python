@@ -22,16 +22,20 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = ROOT / "scripts" / "pinned_wiki.json"
 API = "https://n64brew.dev/w/api.php"
-USER_AGENT = "Mozilla/5.0 (emulator reference fetch)"
+# An honest, generic client name (no personal details); one request at a time, with a pause.
+USER_AGENT = "reference-fetch/1.0 (one-time pin of public documents)"
+PAUSE_SECONDS = 5
 
 
 def api(params: dict[str, str]) -> dict:
+    time.sleep(PAUSE_SECONDS)
     url = API + "?" + urllib.parse.urlencode({**params, "format": "json", "formatversion": "2"})
     result = subprocess.run(
         ["curl", "-sSfL", "--max-time", "120", "-A", USER_AGENT, url],
