@@ -45,7 +45,8 @@ tables, and Random's reset two instructions after a write to Wired
 ([docs/caches.md](docs/caches.md)): through n64-python's board nemu64-test's `cache` group
 passes 47 / 47, `cop0` 38 / 38, the base build 1032 / 1040, and its Timing build now runs to
 its end (10 / 26 pass; the rest wait for rung 5's interlocks). Not yet: timing (rung 5),
-CP0 hazards (rung 6). The open decisions are in [docs/decisions.md](docs/decisions.md).
+CP0 hazards (rung 6). Remote: `alewman/vr4300-python`, private (decision 6). The open
+decisions are in [docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
 [docs/handoff-brief.md](docs/handoff-brief.md) and [docs/status.md](docs/status.md).
