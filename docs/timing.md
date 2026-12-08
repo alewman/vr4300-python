@@ -148,6 +148,7 @@ Not built: the ITM stall (the micro-TLB is not modelled: no judge sees it, HYPOT
 none of ours would); the store-then-load DCB stall (`CachedLoadsAndStoreTiming`'s single
 instructions and `CPURegisterDependency`'s store rows pass without it: no row puts a
 load right after a store); CP0I; the CP0 hazards (rung 6); the multiplication bug (U9).
-Not judged at rung 5: a miss's and an uncached access's cost, which are the board's
-answer plus the core's fixed share (caches.md; n64-python M6 with nemu64-test's
-`LoadMiss*` and `LoadFromUncached*` rows).
+A miss's and an uncached read's cost are the core's fixed share (a miss's stall, which an
+uncached read now has too: decision 61) plus the board's answer; judged together with
+n64-python M6's RDRAM time by nemu64-test's `LoadMiss*` and `LoadFromUncached*` rows
+(26 / 26 with both), the split between the two shares HYPOTHESIS.

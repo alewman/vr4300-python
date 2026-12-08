@@ -189,6 +189,8 @@ and evidence in [timing.md](timing.md) "Rung 5 as built".
 | `COP1RegisterDependency` | 139 values fail | **pass** |
 | `Exceptions`, `HiLoInterlockTiming`, `SingleInstructionCPUTiming`, `LikelyBranchCycleCount`, `HalfCycleExactCalibration`, `PreciseMeasureJustNOPs`, `UncachedWriteBufferTest` | fail | **pass** |
 | MAME lockstep replays, rungs 1-3 | 45, 17, 2, 46 | unchanged (registers only: the timing does not reach them) |
+| `timing` build with n64-python M6 (its RDRAM time) and decision 61 | - | **26 / 26**, "Failed 0 of 1604" |
+| `cycle` build (13 values, built this sitting) | 0 / 12 | 0 / 12: stage-level corners (status.md) |
 
 What the timing judge cannot see: stage-internal order (where a stall falls among a
 PCycle's phases), the ITM stall, the store-then-load stall (no row has a load right after

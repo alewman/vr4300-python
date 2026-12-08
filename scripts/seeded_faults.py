@@ -70,9 +70,9 @@ FAULTS = [
         "r0 hardwired to zero",
     ),
     (
-        "cpu.py",
-        "block_read(paddr, 2, LOAD)",
-        "block_read(paddr, 4, LOAD)",
+        "cache.py",
+        "block_read(paddr, 2, kind)",
+        "block_read(paddr, 4, kind)",
         "an uncached doubleword is a 2-word block",
     ),
     ("bus.py", "{1.5: 3, 2: 4", "{1.5: 2, 2: 4", "SClock to half-PClock at 1:1.5"),
@@ -349,8 +349,9 @@ FAULTS = [
     ),
     (
         "cache.py",
-        "        time += -time % HALF_PCLOCKS_PER_SCLOCK[self.ratio]",
-        "        time += 0",
+        "        time += -time % HALF_PCLOCKS_PER_SCLOCK[self.ratio]  # to the next SClock edge\n"
+        "        self.time = time\n        data, sclocks",
+        "        time += 0\n        self.time = time\n        data, sclocks",
         "a miss not synchronised to SClock",
     ),
     (
@@ -422,9 +423,9 @@ FAULTS = [
         "a five-entry write buffer",
     ),
     (
-        "cpu.py",
-        "        self._bus_idle()\n        if size == 8:",
-        "        if size == 8:",
+        "cache.py",
+        '``LoadMiss*``)."""\n        self._bus_idle()\n',
+        '``LoadMiss*``)."""\n',
         "an uncached load not waiting for the write buffer",
     ),
     (
@@ -535,6 +536,12 @@ FAULTS = [
         "        self.load_dest, self.count_phase = state.load_dest, state.count_phase\n",
         "        self.count_phase = state.count_phase\n",
         "a restore losing the load interlock's register",
+    ),
+    (
+        "cache.py",
+        "        self.time += self._half_pclocks(sclocks) + MISS_AFTER\n        return value\n",
+        "        self.time += self._half_pclocks(sclocks)\n        return value\n",
+        "an uncached read without the miss's last transfer (decision 61)",
     ),
 ]
 

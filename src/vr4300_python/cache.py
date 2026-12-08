@@ -140,6 +140,25 @@ class Caches:
         self.time += self._half_pclocks(sclocks) + MISS_AFTER
         return data
 
+    def _uncached_read(self, paddr: int, size: int, kind: int) -> int:
+        """An uncached load or fetch: the same stall around the board's single read (or
+        2-word block read for a doubleword) as a miss's (rung 5, decision 61: UM 12.5.4
+        and 12.1 make an uncached load a system event like a miss, and Table 11-1's rows
+        before and after the memory's time are taken to apply; HYPOTHESIS by analogy,
+        FITTED with the board's RDRAM time to nemu64-test ``LoadFromUncached*`` and
+        ``LoadMiss*``)."""
+        self._bus_idle()
+        time = self.time + MISS_BEFORE
+        time += -time % HALF_PCLOCKS_PER_SCLOCK[self.ratio]  # to the next SClock edge
+        self.time = time
+        if size == 8:  # an uncached doubleword is a 2-word block (UM Table 12-5)
+            (high, low), sclocks = self.bus.block_read(paddr, 2, kind)
+            value = (high << 32) | low
+        else:
+            value, sclocks = self.bus.read(paddr, size, kind)
+        self.time += self._half_pclocks(sclocks) + MISS_AFTER
+        return value
+
     # -- the I-cache ---------------------------------------------------------------------
 
     def _icache_fetch(self, vaddr: int, paddr: int) -> int:

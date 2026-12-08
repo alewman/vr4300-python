@@ -402,10 +402,7 @@ class VR4300(
             return 0
         if self.xlat_cached:
             return self._icache_fetch(vaddr, paddr)
-        self._bus_idle()
-        value, sclocks = self.bus.read(paddr, 4, FETCH)
-        self._charge(sclocks)
-        return value
+        return self._uncached_read(paddr, 4, FETCH)
 
     def _read(self, vaddr: int, size: int) -> int:
         vaddr &= M64
@@ -417,14 +414,7 @@ class VR4300(
             return 0
         if self.xlat_cached:
             return self._dcache_read(vaddr, paddr, size)
-        self._bus_idle()
-        if size == 8:  # an uncached doubleword is a 2-word block (UM Table 12-5)
-            (high, low), sclocks = self.bus.block_read(paddr, 2, LOAD)
-            value = (high << 32) | low
-        else:
-            value, sclocks = self.bus.read(paddr, size, LOAD)
-        self._charge(sclocks)
-        return value
+        return self._uncached_read(paddr, size, LOAD)
 
     def _write(self, vaddr: int, size: int, value: int) -> None:
         vaddr &= M64

@@ -6,12 +6,12 @@ adds to the manual, nemu64-test's expectations (thelemmy/lemmy-64, MIT, pin 9a8b
 its author's expectations from hardware runs, tier 3, not run here), each restated with
 the test row it comes from. pipeline.py has the rules.
 
-The core runs uncached on a RAM bus that answers in no time (``latency = 0``), so a
-sequence's time is the pipeline's alone: one PCycle is two half-PClocks."""
+The core runs from warm caches (every fetch and load hits), so a sequence's time is the
+pipeline's alone: one PCycle is two half-PClocks."""
 
 from __future__ import annotations
 
-from conftest import make
+from conftest import K0_CACHED, make
 from vr4300_python import ChipState, VR4300
 from vr4300_python.pipeline import fpu_cycles
 
@@ -106,10 +106,17 @@ F_ADD, F_MUL, F_DIV, F_SQRT, F_ABS, F_CVT_S, F_ROUND_W = 0, 2, 3, 4, 5, 0x20, 0x
 
 
 def core_for(words, *, fpu=False):
-    """A core running ``words`` at 0x80001000, uncached, on a bus that takes no time; V1
-    points at a data word at 0x80002000 (the measurement harness's $3)."""
-    core, bus = make(list(words))
-    bus.latency = 0
+    """A core running ``words`` at 0x80001000 from a warm I-cache, V1 pointing at a data
+    word at 0x80002000 in a warm D-cache line (the measurement harness's $3 and its
+    conditions): every fetch and load hits, so time is the pipeline's alone."""
+    core, bus = make(list(words), k0=K0_CACHED)
+    # the data doubleword points at itself, as the harness's memory[0] does
+    bus.ram[0x2000:0x2008] = (0xFFFFFFFF80002000).to_bytes(8, "big")
+    for i in range(len(words) + 8):
+        address = 0xFFFFFFFF80001000 + 4 * i
+        core._icache_fetch(address, address & 0x1FFFFFFF)
+    core._read32(0xFFFFFFFF80002000)
+    core.time = 0
     core.gpr[V1] = 0xFFFFFFFF80002000
     if fpu:
         core.cp0[STATUS] |= 0x24000000  # CU1 and FR

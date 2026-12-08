@@ -68,8 +68,9 @@ def test_step_runs_sync_and_r0_stays_zero():
     core.gpr[0] = 7  # nothing writes r0; step() keeps it 0 even if something did
     core.step()
     assert core.gpr[0] == 0 and core.pc == 0xFFFFFFFF80001004
-    # one PCycle (2 half-PClocks) plus the fetch's one SClock (3 half-PClocks at 1:1.5)
-    assert core.time == 5
+    # one PCycle (2 half-PClocks) plus the fetch: since decision 61 a miss's stall (10, then
+    # to the SClock edge at 12) around the bus's one SClock (3 half-PClocks at 1:1.5), 2 more
+    assert core.time == 12 + 3 + 2 + 2
     assert bus.log == [("read", 0x1000, 4, SYNC, 0)]
 
 

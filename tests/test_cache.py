@@ -458,7 +458,20 @@ def test_uncached_stores_go_through_a_four_entry_write_buffer():
     core._write32(KSEG1 + 0x2010, 4)  # a fifth waits for the oldest to finish
     assert core.time == 30
     core._read32(KSEG1 + 0x2000)  # a read waits for the buffer to empty, then its own time
-    assert core.time == 5 * 30 + 30
+    # (since decision 61 an uncached read has a miss's stall around it: 150 + MISS_BEFORE
+    # is 160, waiting to the SClock edge at 162)
+    assert core.time == 5 * 30 + MISS_BEFORE + 2 + 30 + MISS_AFTER
+
+
+def test_an_uncached_load_has_a_misss_stall_around_the_boards_answer():
+    # decision 61 (HYPOTHESIS by analogy with UM Table 11-1; FITTED with the board's time to
+    # nemu64-test LoadFromUncached*): the stall before, the wait to an SClock edge, the
+    # board's single read, the transfer in
+    core, bus = cached_core()
+    bus.latency = 5  # 15 half-PClocks
+    core.time = 1
+    core._read32(KSEG1 + 0x2000)
+    assert core.time == 1 + MISS_BEFORE + 1 + 15 + MISS_AFTER  # 11 -> 12, the next edge
 
 
 def test_a_snapshot_with_lines_held_round_trips_and_continues_identically():

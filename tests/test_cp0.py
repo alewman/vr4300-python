@@ -153,10 +153,11 @@ def test_count_is_32_bits_and_dmfc0_zero_extends():
 
 
 def test_count_advances_every_two_pclocks():
-    # UM 6.3.3: half the PClock. A SYNC costs 1 PCycle + 1 SClock (3 half-PClocks) here
+    # UM 6.3.3: half the PClock. A SYNC costs 1 PCycle plus its uncached fetch here: a miss's
+    # stall around the bus's 1 SClock (decision 61): 19 half-PClocks for the first, 18 after
     core, _ = core_at([0xF] * 8)
     steps(core, 8)
-    assert core.time == 40 and core.cp0[COUNT] == 10
+    assert core.time == 19 + 7 * 18 and core.cp0[COUNT] == core.time // 4
 
 
 def test_count_reaching_compare_sets_ip7_and_a_compare_write_clears_it():
@@ -165,7 +166,7 @@ def test_count_reaching_compare_sets_ip7_and_a_compare_write_clears_it():
     core, _ = core_at([NOP] * 4 + [mtc0(A0, COMPARE)], a4=0x100)
     core.cp0[COUNT], core.cp0[COMPARE] = 0xFFFFFFFE, 1  # wraps through zero
     steps(core, 4)
-    assert core.cp0[CAUSE] & (1 << 15) and core.cp0[COUNT] < 0x10
+    assert core.cp0[CAUSE] & (1 << 15) and core.cp0[COUNT] < 0x20
     core.step()
     assert not core.cp0[CAUSE] & (1 << 15)
 
@@ -330,12 +331,13 @@ def test_an_interrupt_before_a_delay_slot_points_epc_at_the_branch():
 
 
 def test_the_timer_interrupt_end_to_end():
-    # a NOP costs 5 half-PClocks here: Count passes 4 in the 4th step (time 15 -> 20),
-    # and the interrupt is taken before the 5th instruction
+    # a NOP costs 18-19 half-PClocks here (its uncached fetch, decision 61): Count reaches 4
+    # at time 16, IP7 is due at 18 (decision 53), inside the first step (0 -> 19), and the
+    # interrupt is taken before the second instruction
     core, _ = core_at([NOP] * 16, status=0x24008001)
     core.cp0[COMPARE] = 4
-    steps(core, 5)
-    assert core.pc == GENERAL and core.cp0[EPC] == ENTRY + 16
+    steps(core, 2)
+    assert core.pc == GENERAL and core.cp0[EPC] == ENTRY + 4
     assert excode(core) == 0 and core.cp0[CAUSE] & (1 << 15)
 
 

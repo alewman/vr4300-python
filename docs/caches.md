@@ -77,7 +77,7 @@ unknown; every IPL3 invalidates both caches first). Resets do not touch the cach
 | --- | --- | --- |
 | a hit (fetch, load or store) | 0 beyond the instruction's PCycle | UM p.274 ("read in one PClock cycle"); the store's second cycle and the store-then-load stall are rung 5's |
 | a miss | 10 (stall detection 1 PCycle, hand-off to the write buffer 1, synchronisation 1, transfer to the external bus 2), then up to the next SClock edge (0-2), then the board's block read, then 2 (into the cache) | UM Tables 11-1 and 11-2 for the rows; HYPOTHESIS for the split: the tables' "M" and the line's transfer (2 or 8 cycles) are taken as the board's answer to the block read |
-| an uncached load or fetch | the board's answer, after the write buffer has drained | as at rungs 0-3; the drain: timing.md |
+| an uncached load or fetch | after the write buffer has drained, a miss's stall around the board's answer (10, the SClock edge, the answer, 2): rung 5, decision 61 | HYPOTHESIS by analogy with UM Table 11-1; FITTED with the board's RDRAM time to nemu64-test `LoadFromUncached*` and `LoadMiss*`; the drain: timing.md |
 | an uncached store, a write-back | 0 to the pipeline: the write buffer holds it (four entries); a fifth waits for the oldest | UM 4.9 (DOC); the timing of a buffered write against the board's clock: HYPOTHESIS |
 
 The write buffer sends each write to the board when it is issued, so the board sees every
