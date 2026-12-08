@@ -518,7 +518,7 @@ class Lockstep:
         self.adopted: set[int] = set()  # CP0 registers taken from MAME at their first read
         self.inputs: Counter = Counter()  # rung 2's inputs from MAME, by kind
         if RUNG2:
-            self.core._tick_count = lambda ticks: None  # Count follows MAME (use_rung2)
+            self.core._tick_count = lambda ticks, start=-1: None  # Count follows MAME (use_rung2)
 
     def serve(self, paddr: int, size: int) -> int | None:
         """MAME's value for the load now running: its rt on the next line."""

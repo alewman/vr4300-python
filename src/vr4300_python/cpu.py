@@ -8,14 +8,17 @@ SysAD protocol (``bus.py``). Rung 1: the integer handlers (``_arith.py`` ...
 registers, the TLB and translation, exception entry, interrupts, NMI and soft reset
 (``cp0.py``), and the step that takes them. Rung 3: the FPU (``_fpu.py`` over the
 integer soft-float ``_softfloat.py``). Rung 4: the I-cache, the D-cache, the write buffer
-and the CACHE instruction (``cache.py``), reached from the bus methods below. Not yet:
-stall timing (rung 5). Where the step meets something later it raises
+and the CACHE instruction (``cache.py``), reached from the bus methods below. Rung 5:
+the pipeline's time (``pipeline.py``). Where the step meets something later it raises
 ``NotImplementedError`` naming the rung, rather than guess.
 
 Time is counted in half-PClocks (decision 1). Every instruction costs one PCycle (two
 half-PClocks) plus what its fetch and data access cost: nothing more on a cache hit, a
 miss's stall (UM Tables 11-1, 11-2), an uncached read's bus time, and a stall when the
-write buffer is full or must drain before a read (cache.py). The interlocks are rung 5's.
+write buffer is full or must drain before a read (cache.py); and, from rung 5, the
+interlocks and latencies of UM 4.6 as stall rules (pipeline.py: the load and FPU
+interlocks, the multicycle instructions, the FPU's times, a nullified slot's PCycle, an
+exception's entry).
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from ._trap import Trap
 from .bus import FETCH, LOAD, STORE, SysAD, drive, sclocks_to_half_pclocks
 from .cache import Caches
 from .cp0 import CP0
+from .pipeline import FPU_TIMED, Pipeline, fpu_cycles
 from .state import ChipState
 
 #: Cause.ExcCode values (UM Table 6-2, p.172; DOC).
@@ -102,7 +106,9 @@ def _coprocessor(form: Form) -> int:
     return -1
 
 
-class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, CP0, Caches):
+class VR4300(
+    Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, CP0, Caches, Pipeline
+):
     """The NEC VR4300 as the N64 uses it: big-endian, a SysAD bus, half-PClock time.
 
     ``bus`` answers the core's SysAD requests (``bus.SysAD``); ``ratio`` is the
@@ -138,6 +144,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.xlat_cached = 0
         self.time = 0
         self._caches_power_on()
+        self._pipeline_power_on()
         self._handlers = {
             name: getattr(self, name)
             for name in {form.handler for form in all_forms() if form.handler}
@@ -180,6 +187,10 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.cop2_latch = 0  # HYPOTHESIS: its power-on value is unknown (no judge reads it)
         self.exc_code = -1
         self.exc_refill = self.exc_ce = 0
+        self.load_dest = 0
+        self.fpu_dest = -1
+        self.count_phase = 0  # HYPOTHESIS: no judge sees Count's phase before a write to it
+        self.ip7_due = 0
         self.pc = RESET_VECTOR
 
     def snapshot(self) -> ChipState:
@@ -193,6 +204,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             icache_data=tuple(self.icache_data), dcache_ptag=tuple(self.dcache_ptag),
             dcache_valid=tuple(self.dcache_valid), dcache_dirty=tuple(self.dcache_dirty),
             dcache_data=tuple(self.dcache_data), write_buffer=tuple(self.write_buffer),
+            load_dest=self.load_dest, fpu_dest=self.fpu_dest, count_phase=self.count_phase,
+            ip7_due=self.ip7_due,
             time=self.time,
         )  # fmt: skip
 
@@ -214,6 +227,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.dcache_ptag[:], self.dcache_valid[:] = state.dcache_ptag, state.dcache_valid
         self.dcache_dirty[:], self.dcache_data[:] = state.dcache_dirty, bytes(state.dcache_data)
         self.write_buffer[:] = state.write_buffer
+        self.load_dest, self.count_phase = state.load_dest, state.count_phase
+        self.ip7_due, self.fpu_dest = state.ip7_due, state.fpu_dest
         self.exc_code, self.time = state.exc_code, state.time
 
     # -- the step ----------------------------------------------------------------------
@@ -254,6 +269,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         kept, ll_bit = gpr[rt], self.ll_bit
         fpr = self.fpr
         fpr_even, fpr_odd = fpr[rt & 30], fpr[rt | 1]
+        extra = producer = fpu = 0
+        form = None
         if self.exc_code < 0:
             form = decode(op)
             code, z = gate(form, status)
@@ -267,7 +284,20 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
                         f"{form.mnemonic or form.marks} ({form.handler}): "
                         "its handler comes with a later rung"
                     )
-                handler(op)
+                # the load interlock stalls the instruction in EX, before its data access
+                # (UM 4.6.5; pipeline.py)
+                self.time += self._interlock(form, op)
+                extra, _, producer, fpu = self._timing[form]
+                if fpu == FPU_TIMED:
+                    # the FPU's time depends on its operands (pipeline.py): read them first,
+                    # fd may be one of them
+                    fs_bits, ft_bits = fpr[self._fs(op)], fpr[rt]
+                    handler(op)
+                    extra = 2 * (fpu_cycles(form.mnemonic, fs_bits, ft_bits, self.fcr31) - 1)
+                else:
+                    handler(op)
+        self.load_dest = 0
+        self.fpu_dest = -1
         if self.exc_code >= 0:
             # An instruction that raises an exception completes no register write: a load
             # that raises Address Error (or a TLB exception) leaves rt as it was (UM 6.4:
@@ -283,13 +313,23 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             # LWC1/LDC1 load into an FPU register named by rt (both halves of its FR = 0
             # pair, cp. _fpu.py); a faulting one leaves it as it was, as a GPR load does.
             fpr[rt & 30], fpr[rt | 1] = fpr_even, fpr_odd
+            if fpu:
+                self.time += extra  # an FPU operation runs its time before it traps
+            self.time += self._exception_cost()  # the aborted pipeline (pipeline.py)
             self._enter_exception(pc, target >= 0)
         else:
             gpr[0] = 0  # r0 is hardwired to zero (UM 3.1): writes to it are discarded
+            # the multicycle instructions stall the whole pipeline (pipeline.py)
+            self.time += extra
+            if producer:
+                self.load_dest = rt  # 0 for a load into r0: no interlock (pipeline.py)
+            elif fpu == FPU_TIMED and form.mnemonic[:2] != "C.":
+                self.fpu_dest = (op >> 6) & 31  # fd: the FPU's interlock (pipeline.py)
             if self.return_target >= 0:
                 self.pc = self.return_target  # ERET: at once, no delay slot (UM p.434)
             elif self.nullify:
                 self.pc = (pc + 8) & M64  # a likely branch not taken skips its delay slot
+                self.time += 2  # ... and still spends its PCycle (pipeline.py)
             elif target >= 0:
                 self.pc = target
             else:
@@ -302,9 +342,12 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             if not self.random_reset:
                 random = 31
         cp0[CP0_RANDOM] = random
-        ticks = (self.time >> 2) - (start >> 2)
-        if ticks:
-            self._tick_count(ticks)
+        # Count advances every second PClock from its phase (pipeline.py); IP7 rises
+        # IP7_LAG half-PClocks after Count reaches Compare (cp0.py)
+        phase = self.count_phase
+        ticks = ((self.time - phase) >> 2) - ((start - phase) >> 2)
+        if ticks or self.ip7_due:
+            self._tick_count(ticks, start)
 
     def _exception(self, code: int) -> None:
         """Raise exception ``code`` from a handler or a bus method; step() takes it after

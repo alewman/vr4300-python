@@ -21,7 +21,7 @@ SYNC, NOP = 0x0000000F, 0x00000000
 #: entry in the same step; ``xlat_cached`` is set by every translation for the access that
 #: asked for it, rung 4) and the dispatch.
 NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "next_pc", "_handlers",
-             "exc_refill", "exc_ce", "xlat_cached"}  # fmt: skip
+             "exc_refill", "exc_ce", "xlat_cached", "_timing"}  # fmt: skip
 
 
 def test_every_attribute_is_in_the_snapshot_or_declared_not_state():

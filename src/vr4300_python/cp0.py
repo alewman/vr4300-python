@@ -29,6 +29,16 @@ PERR, CACHEERR, TAGLO, TAGHI, ERROREPC = 26, 27, 28, 29, 30
 #: Registers 7, 21-25 and 31 are reserved; a read gives the last value written to any CP0
 #: register (TEST ROM: nemu64-test cop0 ``UnusedRegisters*``, three tests).
 RESERVED = (7, 21, 22, 23, 24, 25, 31)
+#: Half-PClocks from the start of an instruction that writes Count to the first moment its
+#: divide-by-two may advance it (rung 5, decision 52; FITTED to nemu64-test timing
+#: ``HalfCycleExactCalibration`` and the measurement harness that relies on it).
+COUNT_PHASE_AFTER_WRITE = 2
+#: Half-PClocks between Count reaching Compare and IP7 being visible in Cause: one PClock
+#: (rung 5, decision 53; FITTED to nemu64-test cop0 ``CompareInterruptSignalling2``, whose
+#: loop counts (offset - 2) / 3 iterations: an MFC0 of Cause in the PCycle in which Count
+#: reaches Compare does not yet see IP7; any lag from 1 to 12 half-PClocks fits; UM 6.3.4
+#: gives no timing).
+IP7_LAG = 2
 
 # -- Status (UM Figures 6-5, 6-6, p.166-167; DOC) ------------------------------------------
 IE, EXL, ERL = 1 << 0, 1 << 1, 1 << 2
@@ -129,6 +139,13 @@ class CP0:
             self.random_reset = 2
         elif number == COMPARE:
             cp0[CAUSE] &= ~IP7  # UM 6.3.4: a write to Compare clears the timer interrupt
+            self.ip7_due = 0  # ... and one still on its way (HYPOTHESIS, rung 5)
+        elif number == COUNT:
+            # A write to Count also sets the phase of its divide-by-two: the next increment
+            # comes one PCycle into the writing instruction, then every two PCycles (TEST
+            # ROM: nemu64-test 9a8b9f7 timing ``HalfCycleExactCalibration``, reads two NOPs
+            # after the MTC0 differ by 1, 0, 1; the absolute phase FITTED, decision 52).
+            self.count_phase = (self.time + COUNT_PHASE_AFTER_WRITE) & 3
 
     def _tlb_read(self, index: int) -> None:
         """TLBR (UM p.533): the entry at ``index`` into PageMask, EntryHi, EntryLo0/1. The
@@ -393,13 +410,30 @@ class CP0:
 
     # -- the timer -----------------------------------------------------------------------
 
-    def _tick_count(self, ticks: int) -> None:
-        """Count advances ``ticks``; reaching Compare sets IP7 (UM 6.3.3-6.3.4)."""
+    def _tick_count(self, ticks: int, start: int = -1) -> None:
+        """Count advances ``ticks``; reaching Compare sets IP7 (UM 6.3.3-6.3.4). Given the
+        step's ``start`` (rung 5), IP7 rises ``IP7_LAG`` half-PClocks after the increment
+        that reached Compare, which may fall in a later step (``ip7_due``, the time it is
+        due; 0: none); without it (a host bringing Count to a value) at once."""
         cp0 = self.cp0
         count = cp0[COUNT]
         cp0[COUNT] = (count + ticks) & M32
-        if (cp0[COMPARE] - count - 1) & M32 < ticks:
+        due = self.ip7_due
+        if due and due <= self.time:
             cp0[CAUSE] |= IP7
+            self.ip7_due = 0
+        before = (cp0[COMPARE] - count - 1) & M32  # increments before the matching one
+        if before < ticks:
+            if start < 0:
+                cp0[CAUSE] |= IP7
+                return
+            # Count's increments come at the times t with (t - count_phase) % 4 == 0
+            first = start + 1 + ((self.count_phase - start - 1) & 3)
+            due = first + 4 * before + IP7_LAG
+            if due <= self.time:
+                cp0[CAUSE] |= IP7
+            else:
+                self.ip7_due = due
 
 
 __all__ = ["CP0", "stored_pagemask"]

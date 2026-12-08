@@ -107,3 +107,47 @@ UM gives interlocks as rules with fixed costs, and (3) a stage-by-stage model ad
 observable the judges can check. A stage-level model stays possible later (it would be a
 refinement inside the same core, judged by the same timing tests). Handoff Open
 decision 2.
+
+## Rung 5 as built (2026-12-08)
+
+The code is `src/vr4300_python/pipeline.py` (the mixin `Pipeline`: the per-row timing
+table, the load and FPU interlocks, the exception entry's cost, `fpu_cycles`), called
+from `step()` in `cpu.py`; Count's phase and IP7's lag are in `cp0.py`. Tests:
+`tests/test_pipeline.py` (24, one or more per statement or test row). Seeded faults: the
+20 after `RUNG5` in `scripts/seeded_faults.py`. The judge is nemu64-test 9a8b9f7's
+`timing` feature build through n64-python's board (tier 3: its author's console runs, not
+ours); every rule below names the test row it was taken from, or says FITTED or
+HYPOTHESIS. Decisions 52-60 hold the provisional choices.
+
+The step charges, in this order: the interlock stall (before the handler: an EX-stage
+stall precedes the DC-stage data access, UM 4.6.5), the handler with its bus time, the
+multicycle extra (after the handler: of the rows that have one, only CACHE makes a bus
+request, a write-back, which therefore goes out before its extra PCycles: HYPOTHESIS),
+the nullified slot's PCycle, one PCycle, and for an
+exception the FPU operation's time and the entry's cost. Where in its PCycles an
+instruction's bus request falls is HYPOTHESIS beyond that order (decision 60).
+
+| Rule | Cost (PCycles, total) | Evidence |
+| --- | --- | --- |
+| a simple instruction | 1 | UM 4.1; TEST ROM `PreciseMeasureJustNOPs` |
+| MULT(U), DMULT(U), DIV(U), DDIV(U) | 5, 8, 37, 69; the whole pipeline waits (MFHI/MFLO never do) | UM Table 3-12, p.76; TEST ROM `SingleInstructionCPUTiming`, `HiLoInterlockTiming` |
+| MTC0, DMTC0 | 2 | TEST ROM `SingleInstructionCPUTiming` ("Writes need 2 cycles"); the cause unknown |
+| ERET | 2 | FITTED: `Exceptions` Roundtrip (BREAK 15) against JustFire (5), the handler's own instructions counted; no row times ERET alone |
+| CACHE | 6 | TEST ROM `CPURegisterDependency` (D Index_Load_Tag); every other operation HYPOTHESIS (UM 4.6.8: "some D-cache ops 2 PCycles", I-cache ops "until complete") |
+| a likely branch not taken | its nullified slot still takes its PCycle | UM 4.2; TEST ROM `LikelyBranchCycleCount` |
+| the load interlock (LDI) | +1 when the previous instruction loaded a GPR (the loads, LL/LLD, MFC0/DMFC0; not into r0) that the next instruction's raw fields name: rs and rt for SPECIAL, REGIMM, I-type, loads and stores, COP0 rows; rt only for COP1 rows; rs only for LWC1/SWC1/LDC1/SDC1; none for J/JAL | UM 4.3, 4.6.5; decision 4 (imprecise: n64brew, OBSERVED); TEST ROM `CPURegisterDependency` (352 values) |
+| an exception's entry | +3 (Syscall, Breakpoint, RI, CpU) or +4 (Ov, Tr, AdEL/AdES, FPE, TLB, Watch) PCycles after the instruction's own; the ROM's figures (5, 6) end one PCycle later, at the handler's MFC0 | UM 4.7 (2 PCycles' stall and the abort); TEST ROM `Exceptions` (the classes); TLB, Watch and fetch-stage exceptions HYPOTHESIS (no row); interrupts, NMI and resets still cost nothing (decision 17, HYPOTHESIS) |
+| an FPU operation | ADD/SUB 3, MUL.S 5, MUL.D 8, DIV.S/SQRT.S 29, DIV.D/SQRT.D 58, ROUND/TRUNC/CEIL/FLOOR/CVT to W or L 5, CVT.S/D.W/L 5, CVT.S.D 2, CVT.D.S, ABS, NEG, MOV, C.cond 1 | DOC UM Table 7-14; TEST ROM `COP1Instructions32`, `COP1Instructions64` |
+| the trivial cases | 2: ADD/SUB/DIV with a zero, infinity, NaN or denormal operand; MUL also with a power of two; SQRT of a negative value, zero, infinity, NaN, denormal; CVT from W/L of zero, or of a long too large (E); a conversion to W/L that raises E on a NaN, denormal or infinity, to W on \|x\| >= 2^32, to L on any value too large | TEST ROM, same tests (their comments: "MUL.S has these trivial cases: NAN, INFINITY, NEG_INFINITY, 0, -0, underflows and any power of two"; "Too large numbers are trivial if exponent >= 0b10011111") |
+| an FPU operation that traps | its time, then the entry (+4) | TEST ROM `COP1Instructions32` (JustFire rows: cycles + 5); an S/D operation in the W or L format runs a trivial case's 2 first (`Exceptions`: 7) |
+| the FPU interlock | +1 when an FPU operation's raw fs or ft field names the previous FPU operation's fd (single-input operations too, through their unused ft field); MTC1/DMTC1 set none; compares write no fd | TEST ROM `COP1RegisterDependency` ("Instructions with a single input ... still creates a dependency on it"; "MTC1 never creates a dependency") |
+| a write to Count | sets the phase of Count's divide-by-two: the next increment one PCycle into the writing instruction, then every two PCycles | TEST ROM `HalfCycleExactCalibration`; the absolute phase FITTED (decision 52) |
+| Count reaching Compare | IP7 visible one PClock later; a write to Compare cancels one on its way | FITTED to cop0 `CompareInterruptSignalling2` (decision 53); the cancel HYPOTHESIS |
+
+Not built: the ITM stall (the micro-TLB is not modelled: no judge sees it, HYPOTHESIS that
+none of ours would); the store-then-load DCB stall (`CachedLoadsAndStoreTiming`'s single
+instructions and `CPURegisterDependency`'s store rows pass without it: no row puts a
+load right after a store); CP0I; the CP0 hazards (rung 6); the multiplication bug (U9).
+Not judged at rung 5: a miss's and an uncached access's cost, which are the board's
+answer plus the core's fixed share (caches.md; n64-python M6 with nemu64-test's
+`LoadMiss*` and `LoadFromUncached*` rows).

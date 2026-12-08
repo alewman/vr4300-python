@@ -44,8 +44,13 @@ it), CACHE's address checks, the four-entry write buffer, a miss's stall from th
 tables, and Random's reset two instructions after a write to Wired
 ([docs/caches.md](docs/caches.md)): through n64-python's board nemu64-test's `cache` group
 passes 47 / 47, `cop0` 38 / 38, the base build 1032 / 1040, and its Timing build now runs to
-its end (10 / 26 pass; the rest wait for rung 5's interlocks). Not yet: timing (rung 5),
-CP0 hazards (rung 6). Remote: `alewman/vr4300-python`, private (decision 6). The open
+its end. **Rung 5** (2026-12-08) adds the pipeline's time as stall rules
+([docs/timing.md](docs/timing.md)): the multiply/divide unit stalling the whole pipeline,
+the load interlock with the N64's raw-field reading, the FPU's times with their trivial
+cases and its own interlock, a nullified slot's PCycle, an exception's entry, Count's phase
+after a write; nemu64-test's Timing build passes 22 / 26 through n64-python's board, the
+four left being the board's memory costs. Not yet: CP0 hazards and the `cycle` build's
+stage-level corners (rung 6). Remote: `alewman/vr4300-python`, private (decision 6). The open
 decisions are in [docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
@@ -53,7 +58,7 @@ Start with [docs/start-here.md](docs/start-here.md), then
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"
-.venv/bin/python -m pytest -q                  # rungs 0-4; PyPy 3.11 the same
+.venv/bin/python -m pytest -q                  # rungs 0-5; PyPy 3.11 the same
 python3 scripts/gen_decode.py --check          # the decode table matches the transcription
 ```
 

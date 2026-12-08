@@ -38,7 +38,12 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 4 board side | nemu64-test `timing` feature build (`run_nemu64.py --build timing`) | **26 / 26 finish** (was 3: Compare (signalling 2) waited forever), **10 / 26 pass** (cop0 Random (decrement), Random (masking), Count (overflow); rsp_timing 4 / 4; timing RepeatedMFC0Count, CachedLoadsAndStoreTiming, CacheSizeTest); "Failed 1338 of 1604" values. Left for rung 5: Compare (signalling 2) loops 799 times for 666 (the MFC0-to-SRL load interlock, LDI), the interlocks, multiply/divide and FPU latencies, the cache-miss and uncached costs with M6's bus | 2026-12-08 |
 | 4 board side | Dillon's 26, krom CPUTest/CPU (45) on the same board | Dillon **26 / 26**; krom **44 / 45**, 44 / 44 verdict text, 41 pixel-identical (unchanged; CPUTIMINGNTSC classified: rung 5 and M6) | 2026-12-08 |
 | 4 board side | krom CPUTest/CP0, Exceptions, CP1 and the PI DMA dumps through n64-python pinned to `fa68aa1` | CP0 **2 / 2**; Exceptions **17 / 17** (was 16 / 17: ExceptionCompareDisabled's Count delta is in its picture's range once the loop runs from the I-cache); CP1 **45 / 46**, all 45 pixel-identical (unchanged); PI DMA dumps 24,512 / 24,512, timing 24,509 / 24,512 (unchanged) | 2026-12-08 |
-| 5-6 | not started | | |
+| 5 unit tests | UM 4.2, 4.3, 4.6, 4.7, Tables 3-12 and 7-14 (tier 2); nemu64-test `timing` and cop0 `compare` rows (tier 3), restated | `tests/test_pipeline.py`: 24 tests (the multiply/divide stall, the load interlock's raw fields per class, MFC0 and r0, J/JAL, across a taken branch, the nullified slot, MTC0 2, CACHE 6, exception entry 3/4, Count's phase after a write, IP7's lag and its cancel, the FPU's times and trivial cases, a trapping FPU operation, the FPU interlock, a snapshot between a load and its use) | 2026-12-08 |
+| 5 gate | seeded one-line faults | **20 / 20** rung-5 faults caught by the suite (the first run 18 / 20: J/JAL interlocking and Compare not cancelling passed weak tests, both strengthened and re-run; `--rung5-only`: MULT short, DIV not stalling, MTC0 in one, J/JAL interlocking, COP1 moves on rs, MFC0 not setting, rt ignored, r0 interlocking, the nullified slot free, BREAK's entry, Count's phase, IP7 at once, Compare not cancelling, MUL's power of two, SQRT.D's time, CVT.S.D, the FPU interlock on fs only, no FPU interlock, a trapping FPU operation's time, a restore losing the load register) | 2026-12-08 |
+| 1-3 replays at rung 5 | the lockstep replays unchanged | CPU **45 / 45**, Exceptions **17 / 17**, CP0 **2 / 2**, CP1 **46 / 46** (the harness's `_tick_count` stub takes the new `start` argument; nothing else changed) | 2026-12-08 |
+| 5 board side | nemu64-test `timing` build through n64-python's board (`run_nemu64.py --build timing`, this core's working tree on `PYTHONPATH`, then pinned) | **22 / 26 pass** (was 10): cop0 **4 / 4** (Compare (signalling 2) 666 for 666), rsp_timing 4 / 4, timing **14 / 18** (every CPU row: Just NOPs, half-cycle calibration, single instructions, MULT/DIV to MFLO, Exceptions, the cached loads and stores, COP1 32 and 64, the write buffer, CPU and COP1 register dependency, the likely branch, Repeated MFC0 Count, the cache size); "Failed 21 of 1604" (was 1338): the four left are the board's `LoadMiss*` and `LoadFromUncached*` (n64-python M6) | 2026-12-08 |
+| 5 board side | nemu64-test `cycle` feature build (built this sitting, SHA-256 `e4d66405...`, n64-python validation.md) | **0 / 12** before and after (13 values): stage-level corners outside decision 2's model: self-modifying code inside a fetched block (6), a CTC1-raised exception followed by MFC1/MFC2 (2), a branch inside a delay slot adding its offset to the jump's target (4): classified, rung 6 or a stage-level refinement | 2026-12-08 |
+| 6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
 hardware. The decode's authority is the manual (tier 2); where the manual leaves a cell's
@@ -50,10 +55,10 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 2202 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2202 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 2226 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2226 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
-nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 74 / 74 caught (about 30 min on a loaded machine; --nemu64-only: era3-28's 8; --rung4-only: 20)
+nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 94 / 94 caught (about 40 min on a loaded machine; --nemu64-only: era3-28's 8; --rung4-only: 20; --rung5-only: 20)
 nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
 nice python3 validation/run_cputest.py --folder Exceptions -- --resync       # rung 2 replay: 17 / 17
 nice python3 validation/run_cputest.py --folder CP0 -- --resync              # rung 2 replay: 2 / 2
@@ -300,10 +305,19 @@ restart's phase (rung 5); the cache-error exception (no parity on this part, UM 
 N64-Cache-Emulation-Tests owed (no prebuilt ROM; no licence: run only, and building needs a
 MIPS GCC from emu-tools-gpl).
 
+## What rung 5 built, and what it did not
+
+Built (2026-12-08): `pipeline.py` (the per-row timing table, the load interlock with the
+N64's raw-field reading, the FPU's times, trivial cases and interlock, the exception
+entry's cost), the step's order of charges, Count's phase after a write and IP7's lag
+(`cp0.py`), the stall state in the snapshot (`load_dest`, `fpu_dest`, `count_phase`,
+`ip7_due`). docs/timing.md "Rung 5 as built" is the account, decisions.md rows 52-60 the
+provisional choices. Not built: ITM, DCB's store-then-load stall, CP0I, the CP0 hazards
+(rung 6), the cycle build's stage-level corners (above), interrupts' entry cost.
+
 ## Next
 
-Rung 5 (timing): the interlocks of UM 4.6 as stall rules, the multiply/divide and FPU
-latencies, an exception's cost; judged by nemu64-test's `timing` build through n64-python
-(10 / 26 at rung 4; Compare (signalling 2) needs the MFC0 load interlock) together with the
-board's M6 bus costs (LoadMiss* and LoadFromUncached* measure the board's share). LWR/LDR's
+Rung 6 (CP0 hazards, the `cop0hazard` build), with the `cycle` build's corners: a branch
+in a delay slot (its offset added to the jump's target: nemu64-test `BEQWithinDelay`),
+self-modifying code inside a fetched block, a CTC1-raised exception's staging. LWR/LDR's
 BadVAddr on a TLB miss (decision 41) and CFC2/CTC2's latch (decision 36) stay HYPOTHESIS.

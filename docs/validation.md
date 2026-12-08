@@ -171,9 +171,34 @@ board rule; TEST ROM: the test expects the kseg1 values through kseg0). Not judg
 4: the miss and uncached costs against a console (the `timing` build's LoadMiss* and
 LoadFromUncached* rows measure them with the board's bus costs: rung 5 with M6).
 
+## Rung 5 results
+
+The judge is nemu64-test's `timing` feature build (tier 3; `run_nemu64.py --build timing`
+in n64-python, this core on `PYTHONPATH`, then pinned): 26 tests, 1604 values (cop0's four
+Timing rows, rsp_timing 4, timing 18), each a cycle count its author measured on consoles.
+The rules are restated in `tests/test_pipeline.py`; counts in [status.md](status.md), rules
+and evidence in [timing.md](timing.md) "Rung 5 as built".
+
+| Judge | Rung 4 (core `fa68aa1`) | Rung 5 |
+| --- | --- | --- |
+| `timing` build, tests | 10 / 26 pass | **22 / 26 pass**; the four left are the board's (`LoadMiss*`, `LoadFromUncached*`: n64-python M6) |
+| `timing` build, values | "Failed 1338 of 1604" | "Failed 21 of 1604" (the four board tests' values) |
+| cop0 `CompareInterruptSignalling2` | 799 iterations for 666, 7 values fail | **7 / 7** |
+| `CPURegisterDependency` | 352 values fail | **pass** |
+| `COP1Instructions32`, `64` | 303, 331 values fail | **pass** |
+| `COP1RegisterDependency` | 139 values fail | **pass** |
+| `Exceptions`, `HiLoInterlockTiming`, `SingleInstructionCPUTiming`, `LikelyBranchCycleCount`, `HalfCycleExactCalibration`, `PreciseMeasureJustNOPs`, `UncachedWriteBufferTest` | fail | **pass** |
+| MAME lockstep replays, rungs 1-3 | 45, 17, 2, 46 | unchanged (registers only: the timing does not reach them) |
+
+What the timing judge cannot see: stage-internal order (where a stall falls among a
+PCycle's phases), the ITM stall, the store-then-load stall (no row has a load right after
+a store), and anything a measurement loop's calibration hides (the absolute Count phase).
+
 ## What no judge decides
 
 - The multiplication bug's exact conditions (no test ROM we hold; U9).
 - Behaviour in the undefined CACHE combinations and on uncached addresses (U12).
 - SysAD external requests (U13).
 - Anything stage-internal (why a stall is where it is) beyond its total.
+- The absolute phase of Count after a write, and IP7's exact lag (decisions 52-53: each
+  fitted to a test that fixes it only within a range).

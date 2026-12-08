@@ -42,6 +42,10 @@ class ChipState:
     dcache_dirty: tuple[int, ...]  # ... dirty bits (kept while a line is invalid: cache.py)
     dcache_data: tuple[int, ...]  # ... their 8192 bytes, line by line
     write_buffer: tuple[int, ...]  # the times (half-PClocks) its entries finish, oldest first
+    load_dest: int  # the GPR the previous instruction loaded, for the load interlock (0: none)
+    fpu_dest: int  # the fd the previous FPU operation wrote, for the FPU's interlock (-1: none)
+    count_phase: int  # Count's divide-by-two phase in half-PClocks, set by a write to Count
+    ip7_due: int  # the time (half-PClocks) a Count/Compare match's IP7 is due (0: none)
     time: int  # half-PClocks since construction
 
     def to_dict(self) -> dict:

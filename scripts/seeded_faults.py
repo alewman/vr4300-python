@@ -439,15 +439,113 @@ FAULTS = [
         "            self.random_reset = 3\n",
         "Random's reset landing one instruction late",
     ),
+    # rung 5 (the pipeline's time: pipeline.py, the step, Count and Compare): from RUNG5
+    ("pipeline.py", '"MULT": 4, "MULTU": 4,', '"MULT": 3, "MULTU": 4,', "MULT one PCycle short"),
+    ("pipeline.py", '"DIV": 36, "DIVU": 36,', '"DIV": 0, "DIVU": 36,', "DIV not stalling"),
+    ("pipeline.py", '"MTC0": 1, "DMTC0": 1,', '"MTC0": 0, "DMTC0": 1,', "MTC0 in one PCycle"),
+    (
+        "pipeline.py",
+        '    if form.mnemonic in ("J", "JAL"):\n        return FIELDS_NONE\n',
+        "",
+        "J and JAL meeting the load interlock",
+    ),
+    (
+        "pipeline.py",
+        '    if form.table.startswith("cop1"):\n        return FIELDS_RT\n',
+        "",
+        "the COP1 moves compared on rs as MTC0 is",
+    ),
+    (
+        "pipeline.py",
+        '"LB LBU LH LHU LW LWU LD LWL LWR LDL LDR LL LLD MFC0 DMFC0"',
+        '"LB LBU LH LHU LW LWU LD LWL LWR LDL LDR LL LLD"',
+        "MFC0 not setting the load interlock",
+    ),
+    (
+        "pipeline.py",
+        "        if fields & FIELDS_RT and (op >> 16) & 31 == dest:\n            return 2\n",
+        "",
+        "the load interlock ignoring rt (a precise reading of rs only)",
+    ),
+    (
+        "pipeline.py",
+        "        if not dest:\n            return 0\n",
+        "        if dest < 0:\n            return 0\n",
+        "a load into r0 interlocking",
+    ),
+    (
+        "cpu.py",
+        "                self.time += 2  # ... and still spends its PCycle (pipeline.py)\n",
+        "",
+        "a likely branch's nullified slot taking no time",
+    ),
+    (
+        "pipeline.py",
+        "            return 2 * 3\n",
+        "            return 2 * 4\n",
+        "BREAK and SYSCALL entering as late as an overflow",
+    ),  # fmt: skip
+    (
+        "cp0.py",
+        "            self.count_phase = (self.time + COUNT_PHASE_AFTER_WRITE) & 3\n",
+        "            pass\n",
+        "a write to Count leaving its phase",
+    ),
+    ("cp0.py", "IP7_LAG = 2\n", "IP7_LAG = 0\n", "IP7 seen in the PCycle Count reaches Compare"),
+    (
+        "cp0.py",
+        "            self.ip7_due = 0  # ... and one still on its way (HYPOTHESIS, rung 5)\n",
+        "",
+        "a write to Compare not cancelling an IP7 on its way",
+    ),
+    (
+        "pipeline.py",
+        "trivial = not _float_class(a, f)[1] or not _float_class(b, f)[1]",
+        "trivial = False",
+        "MUL's power of two not trivial",
+    ),
+    ("pipeline.py", '"SQRT": (29, 58)', '"SQRT": (29, 29)', "SQRT.D as fast as SQRT.S"),
+    (
+        "pipeline.py",
+        "            return 2  # CVT.S.D: always 2\n",
+        "            return 1  # CVT.S.D: always 2\n",
+        "CVT.S.D in one PCycle",
+    ),
+    (
+        "pipeline.py",
+        "            if (op >> 11) & 31 == dest or (op >> 16) & 31 == dest:\n",
+        "            if (op >> 11) & 31 == dest:\n",
+        "the FPU interlock ignoring the ft field",
+    ),
+    (
+        "cpu.py",
+        "                self.fpu_dest = (op >> 6) & 31  # fd: the FPU's interlock (pipeline.py)\n",
+        "                pass\n",
+        "no FPU interlock",
+    ),
+    (
+        "cpu.py",
+        "            if fpu:\n"
+        "                self.time += extra  # an FPU operation runs its time before it traps\n",
+        "",
+        "a trapping FPU operation skipping its own time",
+    ),
+    (
+        "cpu.py",
+        "        self.load_dest, self.count_phase = state.load_dest, state.count_phase\n",
+        "        self.count_phase = state.count_phase\n",
+        "a restore losing the load interlock's register",
+    ),
 ]
 
 #: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault, the first
-#: era3-28 fault (nemu64-test's rules), the first rung-4 fault.
+#: era3-28 fault (nemu64-test's rules), the first rung-4 fault, the first rung-5 fault.
 RUNG1 = 16
 RUNG2 = 24
 RUNG3 = 38
 NEMU64 = 46
 RUNG4 = 54
+RUNG5 = 74
 
 
 def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
@@ -506,6 +604,7 @@ def main() -> int:
     parser.add_argument("--rung3-only", action="store_true", help="only rung 3's faults")
     parser.add_argument("--nemu64-only", action="store_true", help="only era3-28's faults")
     parser.add_argument("--rung4-only", action="store_true", help="only rung 4's faults")
+    parser.add_argument("--rung5-only", action="store_true", help="only rung 5's faults")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
@@ -520,7 +619,9 @@ def main() -> int:
     if args.nemu64_only:
         faults = FAULTS[NEMU64:RUNG4]
     if args.rung4_only:
-        faults = FAULTS[RUNG4:]
+        faults = FAULTS[RUNG4:RUNG5]
+    if args.rung5_only:
+        faults = FAULTS[RUNG5:]
     if args.lockstep:
         clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
         failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]
