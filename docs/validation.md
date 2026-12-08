@@ -41,7 +41,7 @@ are tier 3: they say "on hardware"; we did not see the runs.
 | 1 | integer ISA, 32- and 64-bit, delay slots, likely branches, LL/SC, unaligned loads, the N64 deviations | Dillon's 26 ROMs pass; krom CPUTest/CPU all match their photos (through the board or a minimal frame-buffer reader); MAME register lockstep over krom's ADD..XOR runs from the entry point |
 | 2 | CP0, exceptions, interrupts, TLB | krom CP0 and Exceptions (era3-26: board and MAME lockstep, "Rung 2 results"); nemu64-test `cop0`, `tlb`, `tlb64`, `exception_instructions`, `traps`, `overflow_exception`, `address_error_exception`, `privilege`, `cop_unusable` (era3-28: its libdragon IPL3 needs `SWC1`, rung 3) |
 | 3 | CP1 | krom CP1 (era3-27: board and MAME lockstep, "Rung 3 results"); nemu64-test `cop1` (88) (era3-28) |
-| 4 | caches and the write buffer, CACHE ops | N64-Cache-Emulation-Tests; nemu64-test `cache` (53) |
+| 4 | caches and the write buffer, CACHE ops | nemu64-test `cache` (47 in its base build), `cop0`'s cache rows, `address_error_exception`'s two CACHE rows (2026-12-08: "Rung 4 results"); N64-Cache-Emulation-Tests owed (no prebuilt ROM, no licence: it would need a MIPS GCC from emu-tools-gpl to build and run as a black box) |
 | 5 | timing: interlocks, multiply/divide, FPU latency, exceptions' cost, cache-miss costs with a fixed-latency bus | nemu64-test `timing` (18) and the `cycle`/`timing` feature builds; UM chapter 4 figures reproduced |
 | 6 | CP0 hazards | nemu64-test `cop0hazard` feature build |
 
@@ -147,6 +147,29 @@ the FPUCompare pictures side with the core. CP1TIMINGNTSC is classified with run
 board (instructions per VI line: the I-cache, the board's bus costs and the FPU latencies),
 as CPUTIMINGNTSC was at rung 1; in the lockstep it runs as a register program (its VI
 reads served from MAME): 128,025,001 lines, about 90 minutes live.
+
+## Rung 4 results
+
+The judge is nemu64-test (tier 3) through n64-python's board (`validation/run_nemu64.py`
+there, this core on `PYTHONPATH`, then pinned), with the rules restated as unit tests in
+`tests/test_cache.py`; counts in [status.md](status.md), rules and evidence in
+[caches.md](caches.md).
+
+| Judge | Before (core `492d6b9`) | Rung 4 |
+| --- | --- | --- |
+| nemu64-test `cache` | 10 / 47 | **47 / 47** |
+| nemu64-test `cop0` (its 9 cache rows) | 29 / 38 | **38 / 38** |
+| nemu64-test `address_error_exception` (CACHE misaligned) | 9 / 11 | **11 / 11** |
+| nemu64-test `cart_memory` (the write decay, a loop's cost) | 21 / 22 | **22 / 22** |
+| nemu64-test base build, all | 983 / 1040 | **1032 / 1040** (FCR0, endian_re left) |
+| nemu64-test `timing` build | 3 / 26 finish | **26 / 26 finish, 10 pass** (Random rows, Count overflow, rsp_timing, three CPU timing rows) |
+| MAME lockstep replays, rungs 1-3 | 45, 17, 2, 46 | unchanged |
+
+The board needed one change of its own to get past `rdram_regs::Read00`: a cached read of
+the RDRAM registers is a 4-word line fill, which the board froze on (n64-python's bus, a
+board rule; TEST ROM: the test expects the kseg1 values through kseg0). Not judged at rung
+4: the miss and uncached costs against a console (the `timing` build's LoadMiss* and
+LoadFromUncached* rows measure them with the board's bus costs: rung 5 with M6).
 
 ## What no judge decides
 

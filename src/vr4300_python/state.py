@@ -6,7 +6,8 @@ of 2026-11-25, handoff-brief "Snapshots"). Rung 0 holds the architectural regist
 branch-delay state, the pending exception and the time; each later rung adds its state
 here in the same commit (the TLB at rung 2, the caches and write buffer at rung 4, the
 pipeline's stall state at rung 5; rung 2 added the TLB, the reserved registers' latch and
-a pending NMI; the COP2 moves' latch came with n64-python's nemu64-test run), and tests/test_state.py checks that every attribute of
+a pending NMI; the COP2 moves' latch came with n64-python's nemu64-test run; rung 4 added
+both caches' tags, bits and data, the write buffer and Random's pending reset), and tests/test_state.py checks that every attribute of
 the chip is in the snapshot, so nothing is left out by accident.
 """
 
@@ -32,6 +33,15 @@ class ChipState:
     fcr31: int  # FPU Control/Status
     cop2_latch: int  # the 64-bit value the COP2 moves write and read (no COP2 on the N64)
     exc_code: int  # -1, or the ExcCode an instruction raised and step() has not yet taken
+    random_reset: int  # instructions until Random goes to 31 after an MTC0 to Wired (0: none)
+    icache_ptag: tuple[int, ...]  # 512 I-cache lines: PA[31:12]
+    icache_valid: tuple[int, ...]  # ... their valid bits
+    icache_data: tuple[int, ...]  # ... their 4096 words, line by line
+    dcache_ptag: tuple[int, ...]  # 512 D-cache lines: PA[31:12]
+    dcache_valid: tuple[int, ...]  # ... valid bits
+    dcache_dirty: tuple[int, ...]  # ... dirty bits (kept while a line is invalid: cache.py)
+    dcache_data: tuple[int, ...]  # ... their 8192 bytes, line by line
+    write_buffer: tuple[int, ...]  # the times (half-PClocks) its entries finish, oldest first
     time: int  # half-PClocks since construction
 
     def to_dict(self) -> dict:

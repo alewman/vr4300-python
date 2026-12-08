@@ -57,10 +57,10 @@ WRITABLE = frozenset(
 )
 INDEXED = frozenset({"gpr", "fpr"})
 #: The bus methods (``cpu.py``), with the data accesses each makes. ``_write_part`` is the
-#: partial store of SWL/SWR/SDL/SDR (rung 1).
+#: partial store of SWL/SWR/SDL/SDR (rung 1); ``_cache_op`` CACHE's access (rung 4).
 BUS = {"_read8": 1, "_read16": 1, "_read32": 1, "_read64": 1,
        "_write8": 1, "_write16": 1, "_write32": 1, "_write64": 1,
-       "_write_part": 1}  # fmt: skip
+       "_write_part": 1, "_cache_op": 1}  # fmt: skip
 #: The control primitives, none a data access: the exception primitive (records the
 #: ExcCode; step() takes it after the handler), and from rung 1 CP0 as a register file
 #: (``_cp0_read``, ``_cp0_write``) and LL's LLAddr (``_set_lladdr``); from rung 2 the TLB
@@ -103,6 +103,7 @@ CALL_OWNERS = {
     "_set_lladdr": {"_op_ll", "_op_lld"},
     "_fr": {f.handler for f in all_forms() if f.family == "fpu"},
     "_cop_reserved": {"_reserved", "_op_cop2"},
+    "_cache_op": {"_op_cache"},
 }
 
 ALLOWED_NODES = (

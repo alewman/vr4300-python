@@ -6,14 +6,14 @@
 > fixes start in vr4300-python and flow down by merges ·
 > [family charter](https://github.com/alewman/emulator-lineage/blob/main/docs/charter.md)
 
-A readable, pure-Python **NEC VR4300** core, to be built: the 64-bit MIPS III CPU of the
-Nintendo 64 (93.75 MHz), with its system control coprocessor (CP0: the TLB and
+A readable, pure-Python **NEC VR4300** core, being built rung by rung: the 64-bit MIPS III
+CPU of the Nintendo 64 (93.75 MHz), with its system control coprocessor (CP0: the TLB and
 exceptions), its floating-point unit (CP1), its 16 KB instruction and 8 KB data caches,
 its write buffer and its five-stage pipeline. The first board to use it is
 [n64-python](../n64-python) (Phase 0 beside this one); the iQue Player and the 64DD are
 the same CPU.
 
-**Status (2026-12-04): rungs 0, 1, 2 and 3 pass** ([docs/status.md](docs/status.md)). The
+**Status (2026-12-08): rungs 0, 1, 2, 3 and 4 pass** ([docs/status.md](docs/status.md)). The
 decode table is generated from the manual's opcode figures (UM Figures 16-1 and 17-3); a
 disassembler prints MAME's text. **Rung 1** adds the whole integer ISA (32- and 64-bit
 arithmetic, logic, shifts, multiply and divide, branches with delay slots and likely
@@ -37,16 +37,22 @@ with MAME with the FPU registers compared. nemu64-test's whole base build runs t
 n64-python's board (era3-28): its rung-2 and rung-3 groups pass but for the cache rows
 (rung 4), Status.RE and FCR0 (two tier-3 sources disagree); ten rules it found are fixed
 (decisions 33-42). "Agrees with MAME" is fidelity to a detector, not hardware accuracy; krom's
-pictures are the author's expected screens. Not yet: caches (rung 4), timing (rung 5),
-CP0 hazards (rung 6). Local git only, no remote; the open
-decisions are in [docs/decisions.md](docs/decisions.md).
+pictures are the author's expected screens. **Rung 4** (2026-12-08) adds the 16 KB
+I-cache and 8 KB write-back D-cache with every CACHE operation as nemu64-test's console
+runs show them (the D-cache's dirty bit is its own bit; Create_Dirty_Exclusive does not set
+it), CACHE's address checks, the four-entry write buffer, a miss's stall from the manual's
+tables, and Random's reset two instructions after a write to Wired
+([docs/caches.md](docs/caches.md)): through n64-python's board nemu64-test's `cache` group
+passes 47 / 47, `cop0` 38 / 38, the base build 1032 / 1040, and its Timing build now runs to
+its end (10 / 26 pass; the rest wait for rung 5's interlocks). Not yet: timing (rung 5),
+CP0 hazards (rung 6). The open decisions are in [docs/decisions.md](docs/decisions.md).
 
 Start with [docs/start-here.md](docs/start-here.md), then
 [docs/handoff-brief.md](docs/handoff-brief.md) and [docs/status.md](docs/status.md).
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"
-.venv/bin/python -m pytest -q                  # rungs 0-3; PyPy 3.11 the same
+.venv/bin/python -m pytest -q                  # rungs 0-4; PyPy 3.11 the same
 python3 scripts/gen_decode.py --check          # the decode table matches the transcription
 ```
 

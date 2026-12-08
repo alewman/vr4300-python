@@ -501,6 +501,12 @@ class Lockstep:
         data, entry = read_rom(rom)
         self.harness = Harness(data, entry, serve=self.serve)
         self.core = VR4300(self.harness)
+        # kseg0 uncached (Config.K0 = 010) from rung 4 on: this lockstep compares registers
+        # with MAME, which models no cache contents; uncached, the harness's RDRAM stays the
+        # core's memory, so SC's undo and the instruction words read here see what the core
+        # sees. The caches have their own judges (tests/test_cache.py, nemu64-test's cache
+        # group through n64-python). A program that writes Config takes its own K0.
+        self.core.cp0[16] = (self.core.cp0[16] & ~7) | 2
         self.lines = lines
         self.loop = loop
         self.iterations = iterations

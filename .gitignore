@@ -28,3 +28,6 @@ snap/
 
 # Material moved aside instead of deleted; never commit.
 trash/
+
+# Run outputs (gate logs, board runs); never commit.
+scratch/

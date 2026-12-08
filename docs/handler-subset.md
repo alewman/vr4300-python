@@ -27,7 +27,9 @@ views and its end of operation, linted as handlers are). n64-python's nemu64-tes
 added the state `cop2_latch` (read by MFC2/DMFC2/CFC2, written by MTC2/DMTC2/CTC2 only)
 and the control primitive `_cop_reserved(z)` (Reserved Instruction with Cause.CE = z,
 called by `_reserved` and `_op_cop2` only); BC0F/BC0T/BC0FL/BC0TL write `delay_target`
-or `nullify` as the other branches do.
+or `nullify` as the other branches do. Rung 4 (2026-12-08) added the bus method `_cache_op(op,
+vaddr)`, CACHE's one access (callable from `_op_cache` only); the caches themselves sit
+behind the bus methods in `cache.py`, which is not a handler module.
 
 ## What a handler is
 
@@ -93,6 +95,7 @@ generator must keep (a 64-bit signed sum is about 66 bits wide before the overfl
 | `_read8`, `_read16`, `_read32`, `_read64` | a load, zero-extended, at a virtual address | 1 |
 | `_write8`, `_write16`, `_write32`, `_write64` | a store; the value masked to its width here | 1 |
 | `_write_part(vaddr, size, value)` | SWL/SWR/SDL/SDR: the low `size` bytes at `vaddr`, a run inside one aligned doubleword; no alignment check | 1 |
+| `_cache_op(op, vaddr)` | CACHE: operation `op` (bits 20-16) on the line of `vaddr`; translated as a load, Address Error when not word-aligned (rung 4) | 1 |
 
 Each translates the virtual address (kseg0/kseg1 at rung 0; the TLB at rung 2), goes
 through the D-cache and write buffer (rung 4) and issues SysAD requests
@@ -155,16 +158,16 @@ slot and a likely branch's nullified slot.
 
 ## Checks
 
-`tests/test_handler_subset.py`, 580 tests at rung 3 (405 at rung 2, 384 at rung 1, 42 at
-rung 0):
+`tests/test_handler_subset.py`, 613 tests at rung 4 (the same count since era3-28's COP2
+handlers; 580 at rung 3, 405 at rung 2, 384 at rung 1, 42 at rung 0):
 
-- each of the 182 built handlers, with every helper it reaches, keeps to the subset (182);
+- each of the 193 built handlers, with every helper it reaches, keeps to the subset (193);
 - each one's control effects belong to its class (`delay_target` and `nullify`: the
   branches and the BCzF/BCzT families; `ll_bit`: LL, LLD, SC, SCD, ERET; `return_target`:
   ERET), and each CP0 primitive is called only by its owners (`_cp0_read`/`_cp0_write`:
   the system family; `_set_lladdr`: LL, LLD; the TLB primitives: their operations; `_fr`:
-  the FPU family) (182);
-- each one makes at most one data access (182);
+  the FPU family; `_cop_reserved`: the reserved cells and COP2; `_cache_op`: CACHE) (193);
+- each one makes at most one data access (193);
 - every `_op_*` method is a decode row's handler; the pure helpers of each pure module keep
   to the subset (3);
 - the lint passes a clean handler and catches each of 23 seeded faults (a loop, I/O, a

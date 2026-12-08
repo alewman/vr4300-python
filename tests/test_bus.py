@@ -37,7 +37,7 @@ def test_blocks_are_aligned_words_in_address_order():
     with pytest.raises(ValueError):
         bus.block_read(0x20, 3, LOAD)
     with pytest.raises(ValueError):
-        bus.block_write(0x20, (0,) * 8, STORE)  # 8-word block writes are "for test" only
+        bus.block_write(0x20, (0,) * 3, STORE)  # 2, 4 or 8 words (8: the I-cache's, rung 4)
 
 
 def test_time_conversion():

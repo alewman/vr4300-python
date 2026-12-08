@@ -18,9 +18,10 @@ SYNC, NOP = 0x0000000F, 0x00000000
 #: Attributes of the chip that are not state: its wiring and configuration, the step's
 #: per-instruction scratch (``nullify``, ``return_target`` and ``next_pc`` are set before every
 #: handler; ``exc_refill`` and ``exc_ce`` are set with an exception and cleared by its
-#: entry in the same step) and the dispatch.
+#: entry in the same step; ``xlat_cached`` is set by every translation for the access that
+#: asked for it, rung 4) and the dispatch.
 NOT_STATE = {"bus", "ratio", "prid", "nullify", "return_target", "next_pc", "_handlers",
-             "exc_refill", "exc_ce"}  # fmt: skip
+             "exc_refill", "exc_ce", "xlat_cached"}  # fmt: skip
 
 
 def test_every_attribute_is_in_the_snapshot_or_declared_not_state():

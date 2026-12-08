@@ -119,7 +119,14 @@ class CP0:
         mask = WRITABLE.get(number, M64)
         cp0[number] = (cp0[number] & ~mask & M64) | (value & mask)
         if number == WIRED:
-            cp0[RANDOM] = 31  # UM 5.4.4: writing Wired sets Random to its upper bound
+            # UM 5.4.2: writing Wired sets Random to its upper bound (31). The instruction
+            # after the MTC0 still reads Random's old sequence, the second after it reads
+            # 31 and each later one a step further: the reset lands two instructions after
+            # the MTC0 (TEST ROM: nemu64-test 9a8b9f7 cop0 ``RandomDecrement``: MTC0 Wired,
+            # two NOPs, then MFC0 Random reads one step after 31; ``RandomMasking``;
+            # ``RandomReadEarly``, a CP0-hazard row: MFC0 right after the MTC0 reads the
+            # old sequence, one instruction later 31). step() counts it down (cpu.py).
+            self.random_reset = 2
         elif number == COMPARE:
             cp0[CAUSE] &= ~IP7  # UM 6.3.4: a write to Compare clears the timer interrupt
 
@@ -188,6 +195,7 @@ class CP0:
         if store and not lo & 4:  # D clear: TLB Modification
             self._tlb_exception(EXC_MOD, vaddr, 0)
             return -1
+        self.xlat_cached = 1 if (lo >> 3) & 7 != 2 else 0  # C (UM Table 5-6)
         return (((lo >> 6) << 12) & ~offset | (vaddr & offset)) & M32
 
     def _tlb_exception(self, code: int, vaddr: int, refill: int) -> None:
@@ -231,13 +239,25 @@ class CP0:
 
     def _translate(self, vaddr: int, store: int = 0) -> int:
         """The physical address of ``vaddr``, or -1 with an exception raised. The kernel's
-        unmapped kseg0 and kseg1 (and their 64-bit ckseg0/ckseg1) first; the rest by mode."""
+        unmapped kseg0 and kseg1 (and their 64-bit ckseg0/ckseg1) first; the rest by mode.
+
+        Each translation also leaves its cache attribute in ``xlat_cached`` (1: through
+        the caches, 0: uncached; rung 4), as the TLB hands the C bits to the cache
+        controller: kseg0 and ckseg0 by Config.K0, kseg1 and ckseg1 uncached, a mapped
+        page by its entry's C, xkphys by address bits 61-59; C or K0 = 010 is uncached,
+        every other value cached (UM Table 5-6, Figure 5-16, Table 5-5; DOC); kuseg under
+        ERL is "a 2 GB area that cannot be cached" (UM p.136; DOC)."""
         status = self.cp0[STATUS]
         if 0xFFFFFFFF80000000 <= vaddr < 0xFFFFFFFFC0000000 and (
             not status & 0x18 or status & (EXL | ERL)
         ):
+            self.xlat_cached = self._kseg_cached(vaddr)
             return vaddr & 0x1FFFFFFF  # kseg0/kseg1: physical = virtual - base (DOC)
         return self._translate_mode(vaddr, store, status)
+
+    def _kseg_cached(self, vaddr: int) -> int:
+        """kseg0 (ckseg0) cached unless Config.K0 is 010; kseg1 (ckseg1) never (DOC)."""
+        return 1 if vaddr & 0x20000000 == 0 and self.cp0[CONFIG] & 7 != 2 else 0
 
     def _translate_mode(self, vaddr: int, store: int, status: int) -> int:
         kernel = not status & 0x18 or status & (EXL | ERL)
@@ -259,10 +279,12 @@ class CP0:
             top = (vaddr >> 29) & 7
             if top < 4:  # kuseg / suseg / useg
                 if kernel and status & ERL:
+                    self.xlat_cached = 0
                     return vaddr & 0x7FFFFFFF  # ERL: unmapped (UM p.136, VR4400 compatibility)
                 return self._mapped(vaddr, store, 0)
             if kernel:
                 if top < 6:
+                    self.xlat_cached = self._kseg_cached(vaddr)
                     return vaddr & 0x1FFFFFFF  # kseg0, kseg1
                 return self._mapped(vaddr, store, 0)  # ksseg, kseg3
             if top == 6 and status & 0x18 == 0x08:
@@ -273,6 +295,7 @@ class CP0:
         low = vaddr & 0x3FFFFFFFFFFFFFFF
         if region == 0 and low < 1 << 40:  # xkuseg / xsuseg / xuseg
             if kernel and status & ERL and vaddr < 1 << 31:
+                self.xlat_cached = 0
                 return vaddr  # ERL: unmapped (UM p.139)
             return self._mapped(vaddr, store, 1)
         if kernel or status & 0x18 == 0x08:
@@ -282,8 +305,10 @@ class CP0:
                 return self._mapped(vaddr, store, 1)  # cksseg, ckseg3 / csseg
         if kernel:
             if region == 2 and not (vaddr >> 32) & 0x7FFFFFF:  # xkphys (UM p.139)
+                self.xlat_cached = 1 if (vaddr >> 59) & 7 != 2 else 0  # Table 5-5
                 return vaddr & M32
             if vaddr >= 0xFFFFFFFF80000000:
+                self.xlat_cached = self._kseg_cached(vaddr)
                 return vaddr & 0x1FFFFFFF  # ckseg0, ckseg1
             if region == 3 and low < 0xFF80000000:  # xkseg
                 return self._mapped(vaddr, store, 1)

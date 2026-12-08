@@ -91,12 +91,14 @@ def test_random_is_read_only_and_wired_resets_it():
     # UM 5.4.2 / 5.4.4: writing Wired sets Random to 31; Random ignores writes
     core, _ = core_at([mtc0(A0, WIRED), mtc0(A1, RANDOM), NOP], a4=0xFFFFFFFF, a5=0)
     core.step()
-    # Random is set to 31 and then steps with the instruction itself (an instruction-level
-    # reading: nemu64-test's RandomDecrement, a timing-level test, sees one decrement
-    # fewer 3 instructions on: the hazard, rung 6, HYPOTHESIS)
+    # the instruction after the MTC0 still sees Random's old sequence (31 -> 30); the reset
+    # to 31 lands at the end of that next instruction (rung 4: nemu64-test RandomDecrement,
+    # RandomMasking, RandomReadEarly; cp0.py)
     assert core.cp0[WIRED] == 63 and core.cp0[RANDOM] == 30  # nemu64-test WiredMasking
     core.step()
-    assert core.cp0[RANDOM] == 29  # the write ignored; one more decrement
+    assert core.cp0[RANDOM] == 31  # the write ignored; the reset lands
+    core.step()
+    assert core.cp0[RANDOM] == 30
 
 
 def test_random_counts_down_from_31_to_wired():

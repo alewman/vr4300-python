@@ -310,14 +310,144 @@ FAULTS = [
         "self._write_part(vaddr & 0xFFFFFFFFFFFFFFFC, (vaddr & 3) + 1, gpr[(op >> 16) & 31])",
         "SWR translating the word's start",
     ),
+    # rung 4 (the caches, the write buffer, CACHE, Random after Wired): from index RUNG4
+    (
+        "cp0.py",
+        "vaddr & 0x20000000 == 0 and self.cp0[CONFIG] & 7 != 2 else 0",
+        "vaddr & 0x20000000 == 0 else 0",
+        "kseg0 cached whatever Config.K0 says",
+    ),
+    (
+        "cp0.py",
+        "self.xlat_cached = 1 if (lo >> 3) & 7 != 2 else 0  # C",
+        "self.xlat_cached = 1  # C",
+        "a mapped page's C ignored",
+    ),
+    (
+        "cache.py",
+        "        index = (vaddr >> 5) & 511\n        if not self.icache_valid[index]",
+        "        index = (vaddr >> 5) & 255\n        if not self.icache_valid[index]",
+        "the I-cache indexed by VA[12:5], 8 KB",
+    ),
+    (
+        "cache.py",
+        "        if store:\n            self.dcache_dirty[index] = 1\n",
+        "        if 0:\n            self.dcache_dirty[index] = 1\n",
+        "a store not marking its line dirty",
+    ),
+    (
+        "cache.py",
+        "        self.dcache_valid[index] = 1\n        self.dcache_dirty[index] = 0\n        if victim",
+        "        self.dcache_valid[index] = 1\n        if victim",
+        "a fill leaving the dirty bit",
+    ),
+    (
+        "cache.py",
+        "((index << 4) & 0xFF0)",
+        "((index << 4) & 0x1FF0)",
+        "a write-back address taking VA12 from the index",
+    ),
+    (
+        "cache.py",
+        "        time += -time % HALF_PCLOCKS_PER_SCLOCK[self.ratio]",
+        "        time += 0",
+        "a miss not synchronised to SClock",
+    ),
+    (
+        "cache.py",
+        "                self.icache_valid[index] = 0\n                self.icache_ptag[index] = ptag\n",
+        "                self.icache_valid[index] = 0\n",
+        "I Index_Invalidate leaving the tag",
+    ),
+    (
+        "cache.py",
+        "                    self.dcache_valid[index] = 0\n                    self.dcache_ptag[index] = ptag\n",
+        "                    self.dcache_valid[index] = 0\n",
+        "D Index_Write_Back_Invalidate leaving a valid line's tag",
+    ),
+    (
+        "cache.py",
+        "                state = PSTATE_VALID_D if valid else 0",
+        "                state = PSTATE_VALID_D if self.dcache_dirty[index] else 0",
+        "D Index_Load_Tag showing the dirty bit",
+    ),
+    (
+        "cache.py",
+        "                self.dcache_valid[index] = (taglo >> 7) & 1\n",
+        "                self.dcache_valid[index] = (taglo >> 7) & 1\n"
+        "                self.dcache_dirty[index] = (taglo >> 6) & 1\n",
+        "D Index_Store_Tag writing the dirty bit",
+    ),
+    (
+        "cache.py",
+        "                    self.dcache_dirty[index] = 0\n                    self.dcache_ptag[index] = ptag\n",
+        "                    self.dcache_dirty[index] = 1\n                    self.dcache_ptag[index] = ptag\n",
+        "Create_Dirty_Exclusive making the line dirty, as the manual says",
+    ),
+    (
+        "cache.py",
+        "                if hit:\n                    self.dcache_valid[index] = 0\n            elif operation == 5",
+        "                if hit:\n                    self.dcache_valid[index] = 0\n"
+        "                    self.dcache_dirty[index] = 0\n            elif operation == 5",
+        "D Hit_Invalidate clearing the dirty bit",
+    ),
+    (
+        "cache.py",
+        "                if hit and self.dcache_dirty[index]:\n"
+        "                    self._dcache_write_back(index)\n"
+        "                    self.dcache_dirty[index] = 0\n",
+        "                if hit and self.dcache_dirty[index]:\n"
+        "                    self._dcache_write_back(index)\n",
+        "D Hit_Write_Back leaving the line dirty",
+    ),
+    (
+        "cpu.py",
+        "        if vaddr & 3:\n            self._address_error(0, vaddr)\n            return\n"
+        "        paddr = self._translate(vaddr)\n        if paddr < 0:\n            return\n"
+        "        self._cache_operation",
+        "        paddr = self._translate(vaddr)\n        if paddr < 0:\n            return\n"
+        "        self._cache_operation",
+        "CACHE at a misaligned address raising nothing",
+    ),
+    (
+        "cpu.py",
+        "        self._buffered(sclocks)  # an uncached store goes through the write buffer",
+        "        self._charge(sclocks)  # an uncached store goes through the write buffer",
+        "an uncached store stalling the pipeline",
+    ),
+    (
+        "cache.py",
+        "WRITE_BUFFER_ENTRIES = 4",
+        "WRITE_BUFFER_ENTRIES = 5",
+        "a five-entry write buffer",
+    ),
+    (
+        "cpu.py",
+        "        self._bus_idle()\n        if size == 8:",
+        "        if size == 8:",
+        "an uncached load not waiting for the write buffer",
+    ),
+    (
+        "cp0.py",
+        "            self.random_reset = 2\n",
+        "            cp0[RANDOM] = 31\n",
+        "Random set to 31 by the MTC0 to Wired itself (rungs 2-3's reading)",
+    ),
+    (
+        "cp0.py",
+        "            self.random_reset = 2\n",
+        "            self.random_reset = 3\n",
+        "Random's reset landing one instruction late",
+    ),
 ]
 
 #: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault, the first
-#: era3-28 fault (nemu64-test's rules).
+#: era3-28 fault (nemu64-test's rules), the first rung-4 fault.
 RUNG1 = 16
 RUNG2 = 24
 RUNG3 = 38
 NEMU64 = 46
+RUNG4 = 54
 
 
 def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
@@ -375,6 +505,7 @@ def main() -> int:
     parser.add_argument("--rung2-only", action="store_true", help="only rung 2's faults")
     parser.add_argument("--rung3-only", action="store_true", help="only rung 3's faults")
     parser.add_argument("--nemu64-only", action="store_true", help="only era3-28's faults")
+    parser.add_argument("--rung4-only", action="store_true", help="only rung 4's faults")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
@@ -387,7 +518,9 @@ def main() -> int:
     if args.rung3_only:
         faults = FAULTS[RUNG3:NEMU64]
     if args.nemu64_only:
-        faults = FAULTS[NEMU64:]
+        faults = FAULTS[NEMU64:RUNG4]
+    if args.rung4_only:
+        faults = FAULTS[RUNG4:]
     if args.lockstep:
         clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
         failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]

@@ -13,8 +13,9 @@ A processor request is one of (UM 12.11.3-12.11.4, Tables 12-4 to 12-9, p.335-33
   load or store to an uncached area, and LWL/LWR/SWL/SWR there (the 3-byte size);
 - a **block read** of 2 words (a doubleword to an uncached area), 4 words (a D-cache line
   fill, 16 bytes) or 8 words (an I-cache line fill, 32 bytes);
-- a **block write** of 2 words (an uncached doubleword) or 4 words (a D-cache line written
-  back). 8-word block writes are "for test" only (Table 12-8) and not issued.
+- a **block write** of 2 words (an uncached doubleword), 4 words (a D-cache line written
+  back) or 8 words (an I-cache line written back by CACHE Hit_Write_Back: Table 12-8, "for
+  I-cache only (for test)"; rung 4).
 
 The processor issues requests strictly in order, one pending at a time (UM 12.4.1): the
 board sees them in program order (the write buffer, rung 4, holds stores but drains in
@@ -68,7 +69,7 @@ KIND_NAMES = ("fetch", "load", "store", "writeback")
 SINGLE_SIZES = (1, 2, 3, 4)
 #: Valid lengths, in words, of a block read (Table 12-5) and a block write (Table 12-8).
 BLOCK_READ_WORDS = (2, 4, 8)
-BLOCK_WRITE_WORDS = (2, 4)
+BLOCK_WRITE_WORDS = (2, 4, 8)
 
 
 class SysAD(Protocol):

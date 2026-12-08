@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 """System handlers: the figure's reserved cells, SYNC (rung 0); the CP0 moves and ERET
-(rung 1); CFC0/CTC0 and the TLB operations (rung 2); CACHE without caches; the COP2
-moves on their latch and COP2's reserved rows (n64-python's nemu64-test run, 2026-12-07).
+(rung 1); CFC0/CTC0 and the TLB operations (rung 2); the COP2 moves on their latch and
+COP2's reserved rows (n64-python's nemu64-test run, 2026-12-07); CACHE through the bus
+method ``_cache_op`` (rung 4).
 
 MFC0/MTC0 and DMFC0/DMTC0 reach CP0 through the primitives ``_cp0_read`` and
 ``_cp0_write``, the TLB operations through ``_tlb_read``, ``_tlb_write`` and
@@ -12,7 +13,7 @@ The hazards (UM chapter 19) are rung 6's.
 Every handler keeps to docs/handler-subset.md (checked by tests/test_handler_subset.py).
 """
 
-from ._bits import M64, sext32
+from ._bits import M64, sext16, sext32
 
 #: Cause.ExcCode values (UM Table 6-2, p.172; DOC).
 EXC_RI = 10
@@ -123,17 +124,12 @@ class System:
         self._cop_reserved(2)
 
     def _op_cache(self, op):
-        """CACHE op, offset(base) (UM p.402): an operation on the instruction or data cache
-        line that the op field names. The caches are rung 4's; until they exist the core
-        reaches kseg0 uncached (cpu.py ``_translate``), so no line is ever held and every
-        cache operation has nothing to act on: no effect here, and no address is
-        translated (so a mapped address raises nothing yet). HYPOTHESIS for a core
-        without caches, provisional until rung 4 (the N64-Cache-Emulation-Tests and
-        nemu64-test's ``cache`` group judge it then). Needed now because every IPL3
-        initialises the caches with CACHE (DOC: n64brew PIF-NUS > Console startup,
-        "Power On: Invalidate VR4300 ICache & DCache"); found by n64-python M1 booting a
-        6102 cartridge (era3-12). The coprocessor check (CP0 usable or Kernel mode,
-        mark delta) is done by ``gate`` before this runs."""
+        """CACHE op, offset(base) (UM p.402): the operation the op field (bits 20-16) names
+        on the instruction or data cache line of base + the sign-extended offset. The
+        bus method ``_cache_op`` translates the address (TLB exceptions, Address Error for
+        a misaligned one) and does the operation (cache.py, rung 4). The coprocessor check
+        (CP0 usable or Kernel mode, mark delta) is done by ``gate`` before this runs."""
+        self._cache_op((op >> 16) & 31, (self.gpr[(op >> 21) & 31] + sext16(op)) & M64)
 
     # -- CP0 moves (a register file at rung 1) -------------------------------------------
 

@@ -31,7 +31,13 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 3 gate | seeded one-line faults | **8 / 8** rung-3 faults caught by the suite (FR = 0 pairing reversed, a rounding mode ignored, flags not sticky, CU1 unchecked, a denormal source not trapping, fs's bit 0 kept with FR = 0, the NaN kinds swapped, the Cause field not replaced); the full run **46 / 46** (38 of rungs 0-2, 8 of rung 3) at `5f2f046`. Through five rung-3 replays, 1 / 8 (below) | 2026-12-04 |
 | 3 nemu64-test | `cop1` through n64-python's board (as above) | **73 / 74**: `CFC1CTC1_0` expects FCR0 0x0A00, the core reads 0x0B00 (n64brew, OBSERVED on retail units): two tier-3 sources disagree, decision 30 kept | 2026-12-07 |
 | 3 libdragon IPL3 | nemu64-test's ROM (n64-python `reference/build/nemu64-test-9a8b9f7.z64`, SHA-256 `f76f8bae...`) booted on the board | IPL3 r7 runs **past `SWC1`** and reaches the cartridge entry 0x8006A018 after 2,799,449 instructions (Status 0x34000000, FCR31 0x00801004 there); nemu64-test's runner then runs its tests (FPE exceptions taken by its handlers) until its first **MFC2** at 0x800AB0A0 (Status 0x64000000: CU2 set; COP2 is not built, "later rung"); the screen is still black there (the runner's output is era3-28's to read) | 2026-12-04 |
-| 4-6 | not started | | |
+| 4 unit tests | UM chapter 11, p.402-405, Figure 5-18, 4.9 (tier 2); nemu64-test `cache`, cop0 cache and Random rows, address_error_exception CACHE rows (tier 3), restated | `tests/test_cache.py`: 25 tests (where the caches apply: K0, C, xkphys; I-cache fill, staleness, index; D-cache fill, write-back, the tag's address, partial stores; every CACHE operation, nemu64-test's five `test_cache_instruction` tables and its keeps-dirty rows; CACHE's AdEL and TLB checks; a miss's time, the write buffer; a snapshot holding lines; Random's reset after Wired, all 64 Wired values) | 2026-12-08 |
+| 4 gate | seeded one-line faults | **74 / 74** caught by the suite (54 of rungs 0-3 and era3-28, 20 of rung 4: K0 and C ignored, an 8 KB I-cache index, a store not dirtying, a fill keeping dirty, VA12 in a write-back address, no SClock sync, each CACHE rule broken once, CACHE's AdEL dropped, uncached stores stalling, a five-entry buffer, loads not draining it, Random's reset at the MTC0 or one late) | 2026-12-08 |
+| 1-3 replays at rung 4 | the lockstep replays unchanged (the harness runs kseg0 uncached, decision 51) | CPU **45 / 45**, Exceptions **17 / 17**, CP0 **2 / 2**, CP1 **46 / 46**, every line and classified count as in the rows above | 2026-12-08 |
+| 4 board side | through n64-python's board (its `5f6ea73` plus the RDRAM-register line fill, this core's working tree = the commit recording this row), nemu64-test base build (`run_nemu64.py`) | **cache 47 / 47** (was 10 / 47), **cop0 38 / 38** (was 29 / 38), **address_error_exception 11 / 11** (was 9 / 11), cart_memory **22 / 22** (the write decay now passes: was 21 / 22); the whole list **1032 / 1040** (was 983 / 1040), "Failed 8 of 4637" (was 60): left FCR0 (decision 30) and endian_re (decision 37) | 2026-12-08 |
+| 4 board side | nemu64-test `timing` feature build (`run_nemu64.py --build timing`) | **26 / 26 finish** (was 3: Compare (signalling 2) waited forever), **10 / 26 pass** (cop0 Random (decrement), Random (masking), Count (overflow); rsp_timing 4 / 4; timing RepeatedMFC0Count, CachedLoadsAndStoreTiming, CacheSizeTest); "Failed 1338 of 1604" values. Left for rung 5: Compare (signalling 2) loops 799 times for 666 (the MFC0-to-SRL load interlock, LDI), the interlocks, multiply/divide and FPU latencies, the cache-miss and uncached costs with M6's bus | 2026-12-08 |
+| 4 board side | Dillon's 26, krom CPUTest/CPU (45) on the same board | Dillon **26 / 26**; krom **44 / 45**, 44 / 44 verdict text, 41 pixel-identical (unchanged; CPUTIMINGNTSC classified: rung 5 and M6) | 2026-12-08 |
+| 5-6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
 hardware. The decode's authority is the manual (tier 2); where the manual leaves a cell's
@@ -43,10 +49,10 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 2177 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2177 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 2202 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2202 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
-nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 54 / 54 caught (about 30 min on a loaded machine; --nemu64-only: era3-28's 8)
+nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 74 / 74 caught (about 30 min on a loaded machine; --nemu64-only: era3-28's 8; --rung4-only: 20)
 nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
 nice python3 validation/run_cputest.py --folder Exceptions -- --resync       # rung 2 replay: 17 / 17
 nice python3 validation/run_cputest.py --folder CP0 -- --resync              # rung 2 replay: 2 / 2
@@ -280,12 +286,23 @@ Not built: the FPU latencies and the trivial-case two-cycle completions (rung 5)
 multiplication bug of early steppings (U9), COP2 (MFC2 and the rest still raise "later
 rung"; nemu64-test's `cop2` group reaches MFC2: era3-28).
 
+## What rung 4 built, and what it did not
+
+Built (2026-12-08): `cache.py` (both caches with their tags, valid and dirty bits and data,
+the line fills and write-backs, every CACHE operation of UM p.404 as the console does them,
+the write buffer, a miss's stall from UM Tables 11-1 and 11-2), the bus method `_cache_op`
+(CACHE's translation and AdEL), the cache attribute of each translation (`xlat_cached`:
+Config.K0, the TLB's C, xkphys), Random's reset two instructions after an MTC0 to Wired;
+the snapshot carries all of it. docs/caches.md is the account, decisions.md rows 43-51 the
+provisional choices. Not built: the COp, DCB, LDI and multiply interlocks, the cache-miss
+restart's phase (rung 5); the cache-error exception (no parity on this part, UM B.1.2).
+N64-Cache-Emulation-Tests owed (no prebuilt ROM; no licence: run only, and building needs a
+MIPS GCC from emu-tools-gpl).
+
 ## Next
 
-era3-28 (2026-12-07) ran nemu64-test's whole base build through n64-python's board: the
-counts are in the rows above; every failing row is classified (caches: rung 4; Status.RE;
-FCR0, decision 30). The board interface gained the whole SysAD bus word on a single write
-(`SysAD.write(paddr, size, value, kind, word)`, `bus.drive`, decision 33). Rung 4 (the
-caches, CACHE's address checks) is next; nemu64-test's `cache` group and its two CACHE rows
-in `address_error_exception`, and `cop0`'s nine cache rows, judge it. LWR/LDR's BadVAddr on
-a TLB miss (decision 41) and CFC2/CTC2's latch (decision 36) stay HYPOTHESIS.
+Rung 5 (timing): the interlocks of UM 4.6 as stall rules, the multiply/divide and FPU
+latencies, an exception's cost; judged by nemu64-test's `timing` build through n64-python
+(10 / 26 at rung 4; Compare (signalling 2) needs the MFC0 load interlock) together with the
+board's M6 bus costs (LoadMiss* and LoadFromUncached* measure the board's share). LWR/LDR's
+BadVAddr on a TLB miss (decision 41) and CFC2/CTC2's latch (decision 36) stay HYPOTHESIS.

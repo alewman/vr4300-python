@@ -7,13 +7,15 @@ SysAD protocol (``bus.py``). Rung 1: the integer handlers (``_arith.py`` ...
 ``_loadstore.py``), the LLAddr primitive, partial stores and ERET's return. Rung 2: CP0's
 registers, the TLB and translation, exception entry, interrupts, NMI and soft reset
 (``cp0.py``), and the step that takes them. Rung 3: the FPU (``_fpu.py`` over the
-integer soft-float ``_softfloat.py``). Not yet: the caches and
-write buffer (rung 4), stall timing (rung 5). Where the step meets one of those it raises
+integer soft-float ``_softfloat.py``). Rung 4: the I-cache, the D-cache, the write buffer
+and the CACHE instruction (``cache.py``), reached from the bus methods below. Not yet:
+stall timing (rung 5). Where the step meets something later it raises
 ``NotImplementedError`` naming the rung, rather than guess.
 
 Time is counted in half-PClocks (decision 1). Every instruction costs one PCycle (two
-half-PClocks) plus its bus requests' time: the base of the pipeline's model, with no
-stalls yet (rung 5).
+half-PClocks) plus what its fetch and data access cost: nothing more on a cache hit, a
+miss's stall (UM Tables 11-1, 11-2), an uncached read's bus time, and a stall when the
+write buffer is full or must drain before a read (cache.py). The interlocks are rung 5's.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from ._shift import Shift
 from ._system import System
 from ._trap import Trap
 from .bus import FETCH, LOAD, STORE, SysAD, drive, sclocks_to_half_pclocks
+from .cache import Caches
 from .cp0 import CP0
 from .state import ChipState
 
@@ -99,7 +102,7 @@ def _coprocessor(form: Form) -> int:
     return -1
 
 
-class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, CP0):
+class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, CP0, Caches):
     """The NEC VR4300 as the N64 uses it: big-endian, a SysAD bus, half-PClock time.
 
     ``bus`` answers the core's SysAD requests (``bus.SysAD``); ``ratio`` is the
@@ -131,7 +134,10 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.exc_code = -1
         self.exc_refill = 0
         self.exc_ce = 0
+        self.random_reset = 0
+        self.xlat_cached = 0
         self.time = 0
+        self._caches_power_on()
         self._handlers = {
             name: getattr(self, name)
             for name in {form.handler for form in all_forms() if form.handler}
@@ -149,7 +155,9 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         no judge sees them on a cold boot (krom's pictures show the state a launcher left,
         validation.md). ``cold=False`` is the Soft Reset exception (UM 6.4.5): at once,
         every register kept but ErrorEPC (when ERL was clear) and Status's TS, RP, ERL, SR
-        and BEV (cp0.py ``_enter_error``)."""
+        and BEV (cp0.py ``_enter_error``). Neither reset touches the caches (UM 11.4,
+        p.283: "Neither a cold reset nor a soft reset makes the state of a cache invalid";
+        cache.py)."""
         if not cold:
             self._enter_error(self.pc, self.delay_target >= 0, True)
             self.nmi_pending = 0
@@ -162,6 +170,7 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.cp0[CP0_STATUS] = STATUS_ERL | STATUS_BEV
         self.cp0[CP0_CONFIG] = (CONFIG_EC[self.ratio] << 28) | CONFIG_FIXED | CONFIG_BE
         self.cp0[CP0_RANDOM] = 31
+        self.random_reset = 0
         self.cp0[CP0_PRID] = self.prid
         self.cp0_latch = 0
         self.tlb[:] = [0] * 160
@@ -179,7 +188,12 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             delay_target=self.delay_target, ll_bit=self.ll_bit, cp0=tuple(self.cp0),
             cp0_latch=self.cp0_latch, tlb=tuple(self.tlb), nmi_pending=self.nmi_pending,
             fpr=tuple(self.fpr), fcr0=self.fcr0, fcr31=self.fcr31,
-            cop2_latch=self.cop2_latch, exc_code=self.exc_code, time=self.time,
+            cop2_latch=self.cop2_latch, exc_code=self.exc_code, random_reset=self.random_reset,
+            icache_ptag=tuple(self.icache_ptag), icache_valid=tuple(self.icache_valid),
+            icache_data=tuple(self.icache_data), dcache_ptag=tuple(self.dcache_ptag),
+            dcache_valid=tuple(self.dcache_valid), dcache_dirty=tuple(self.dcache_dirty),
+            dcache_data=tuple(self.dcache_data), write_buffer=tuple(self.write_buffer),
+            time=self.time,
         )  # fmt: skip
 
     def restore(self, state: ChipState) -> None:
@@ -194,6 +208,12 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         self.fpr[:] = state.fpr
         self.fcr0, self.fcr31 = state.fcr0, state.fcr31
         self.cop2_latch = state.cop2_latch
+        self.random_reset = state.random_reset
+        self.icache_ptag[:], self.icache_valid[:] = state.icache_ptag, state.icache_valid
+        self.icache_data[:] = state.icache_data
+        self.dcache_ptag[:], self.dcache_valid[:] = state.dcache_ptag, state.dcache_valid
+        self.dcache_dirty[:], self.dcache_data[:] = state.dcache_dirty, bytes(state.dcache_data)
+        self.write_buffer[:] = state.write_buffer
         self.exc_code, self.time = state.exc_code, state.time
 
     # -- the step ----------------------------------------------------------------------
@@ -204,7 +224,8 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         then an exception it raised (cp0.py) or the PC (the delay slot of a taken branch,
         or a likely branch's nullified slot); then the clocks: Random steps (TEST ROM:
         nemu64-test cop0 ``RandomDecrement``, once per instruction, from 31 down to Wired),
-        Count advances one every two PClocks (UM 6.3.3)."""
+        and goes to 31 at the end of the instruction after an MTC0 to Wired (cp0.py
+        ``random_reset``); Count advances one every two PClocks (UM 6.3.3)."""
         pc = self.pc
         target = self.delay_target
         cp0 = self.cp0
@@ -275,7 +296,12 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
                 self.pc = (pc + 4) & M64
         self.time += 2
         random = cp0[CP0_RANDOM]
-        cp0[CP0_RANDOM] = 31 if random == cp0[CP0_WIRED] else (random - 1) & 63
+        random = 31 if random == cp0[CP0_WIRED] else (random - 1) & 63
+        if self.random_reset:
+            self.random_reset -= 1
+            if not self.random_reset:
+                random = 31
+        cp0[CP0_RANDOM] = random
         ticks = (self.time >> 2) - (start >> 2)
         if ticks:
             self._tick_count(ticks)
@@ -314,18 +340,26 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
 
     # -- the bus -----------------------------------------------------------------------
 
+    def _half_pclocks(self, sclocks: int) -> int:
+        return sclocks_to_half_pclocks(sclocks, self.ratio)
+
     def _charge(self, sclocks: int) -> None:
         self.time += sclocks_to_half_pclocks(sclocks, self.ratio)
 
     def _fetch(self, vaddr: int) -> int:
         """The instruction word at ``vaddr``, or 0 with Address Error (a misaligned PC,
-        AdEL with BadVAddr = PC: UM 6.4.7) or a TLB exception raised."""
+        AdEL with BadVAddr = PC: UM 6.4.7) or a TLB exception raised. A cached address
+        is fetched through the I-cache (cache.py); an uncached one is a single read, after
+        the write buffer has drained."""
         if vaddr & 3:
             self._address_error(0, vaddr)
             return 0
         paddr = self._translate(vaddr)
         if paddr < 0:
             return 0
+        if self.xlat_cached:
+            return self._icache_fetch(vaddr, paddr)
+        self._bus_idle()
         value, sclocks = self.bus.read(paddr, 4, FETCH)
         self._charge(sclocks)
         return value
@@ -338,6 +372,9 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         paddr = self._translate(vaddr)
         if paddr < 0 or (self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 0)):
             return 0
+        if self.xlat_cached:
+            return self._dcache_read(vaddr, paddr, size)
+        self._bus_idle()
         if size == 8:  # an uncached doubleword is a 2-word block (UM Table 12-5)
             (high, low), sclocks = self.bus.block_read(paddr, 2, LOAD)
             value = (high << 32) | low
@@ -354,13 +391,16 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         paddr = self._translate(vaddr, 1)
         if paddr < 0 or (self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 1)):
             return
+        if self.xlat_cached:
+            self._dcache_write(vaddr, paddr, size, value)
+            return
         if size == 8:
             sclocks = self.bus.block_write(paddr, ((value >> 32) & M32, value & M32), STORE)
         else:
             sclocks = self.bus.write(
                 paddr, size, value & ((1 << (8 * size)) - 1), STORE, drive(value, paddr, size)
             )
-        self._charge(sclocks)
+        self._buffered(sclocks)  # an uncached store goes through the write buffer
 
     # The bus methods a handler may call (docs/handler-subset.md): one data access each,
     # zero-extended reads, writes masked to their width. A misaligned address raises
@@ -401,15 +441,19 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
         data access; no Address Error for alignment (a TLB exception may be raised). A run
         inside one word is one single write of 1-4 bytes (UM Table 12-9); a run across
         both words of the doubleword is two single writes, high word first: HYPOTHESIS
-        (UM chapter 12 names no 5-7 byte transfer; the D-cache, rung 4, takes these
-        stores on cached addresses)."""
+        (UM chapter 12 names no 5-7 byte transfer). On a cached address the run is written
+        into its D-cache line (rung 4: a doubleword never crosses a 16-byte line)."""
         vaddr &= M64
         paddr = self._translate(vaddr, 1)
         if paddr < 0:
             return
         if ending:
             paddr -= size - 1  # the run's first byte, in the same word or doubleword
+            vaddr -= size - 1
         if self.cp0[CP0_WATCHLO] & 3 and self._watch(paddr, 1):
+            return
+        if self.xlat_cached:
+            self._dcache_write(vaddr, paddr, size, value)
             return
         first = 4 - (paddr & 3)
         bus = self.bus
@@ -427,7 +471,26 @@ class VR4300(Arith, Logic, Shift, MulDiv, Branch, Trap, LoadStore, System, Fpu, 
             sclocks = bus.write(
                 paddr, size, value & ((1 << (8 * size)) - 1), STORE, drive(value, paddr, size)
             )
-        self._charge(sclocks)
+        self._buffered(sclocks)
+
+    def _cache_op(self, op: int, vaddr: int) -> None:
+        """CACHE's access (UM p.402-405): operation ``op`` (the instruction's bits 20-16)
+        on the cache line of ``vaddr``. The address is translated as a load (UM p.405:
+        "AddressTranslation (vAddr, DATA)"; TLB Miss and TLB Invalid may be raised, never
+        TLB Modification: UM p.403) and must be word-aligned, else Address Error (AdEL)
+        with BadVAddr the address (TEST ROM: nemu64-test 9a8b9f7 address_error_exception
+        ``UnalignedCacheData``, ``UnalignedCacheInstruction``: aligned to 8 or 4 bytes no
+        exception, to 2 bytes AdEL, Cause 0x10). No Watch exception (HYPOTHESIS: UM
+        6.4.17 names loads and stores). One data access (its DC stage). cache.py does
+        the operation."""
+        vaddr &= M64
+        if vaddr & 3:
+            self._address_error(0, vaddr)
+            return
+        paddr = self._translate(vaddr)
+        if paddr < 0:
+            return
+        self._cache_operation(op, vaddr, paddr)
 
     # -- conveniences for tests and hosts ----------------------------------------------
 
