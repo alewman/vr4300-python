@@ -55,8 +55,9 @@ through the general vector, with the destination register unchanged (UM 8.2.2-8.
 Pure functions on bit patterns: each takes the operands, the format and FCR31, and returns
 (result, cause). No host float, no loop, no division operator (docs/handler-subset.md): the
 significand division is 64 restoring steps (`wide_divmod`, the steps of `_bits.udivmod64`
-without the mask), the square root 96 digit-by-digit steps (`isqrt`), the bit length a
-binary search written out (`bitlen`). Every result is computed **exactly** (Python's
+without the mask), the square root 96 digit-by-digit steps (`isqrt`), the bit length
+`x.bit_length()` (a listed builtin since 2026-12-10, handler-subset.md "Builtins"; it
+replaced `bitlen`, a binary search written out). Every result is computed **exactly** (Python's
 integers) and rounded **once** (`round_pack`).
 
 | Case | What the core does | Evidence |

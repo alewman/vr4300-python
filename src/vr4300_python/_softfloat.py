@@ -169,48 +169,6 @@ def default_nan(fmt):
 # -- integer helpers --------------------------------------------------------------------
 
 
-def bitlen(x):
-    """The number of bits of ``0 <= x < 2^4096`` (a binary search written out)."""
-    n = 0
-    if x >> 2048:
-        x >>= 2048
-        n += 2048
-    if x >> 1024:
-        x >>= 1024
-        n += 1024
-    if x >> 512:
-        x >>= 512
-        n += 512
-    if x >> 256:
-        x >>= 256
-        n += 256
-    if x >> 128:
-        x >>= 128
-        n += 128
-    if x >> 64:
-        x >>= 64
-        n += 64
-    if x >> 32:
-        x >>= 32
-        n += 32
-    if x >> 16:
-        x >>= 16
-        n += 16
-    if x >> 8:
-        x >>= 8
-        n += 8
-    if x >> 4:
-        x >>= 4
-        n += 4
-    if x >> 2:
-        x >>= 2
-        n += 2
-    if x >> 1:
-        x >>= 1
-        n += 1
-    return n + x
-
-
 def wide_divmod(n, d):
     """(quotient, remainder) of ``n`` by ``d > 0`` when the quotient fits 64 bits
     (``n < d << 64``): 64 restoring steps (``_bits._udiv_byte``), no mask."""
@@ -289,7 +247,7 @@ def round_pack(sign, sig, exp, sticky, fmt, fcr31, mode):
     number" raises E).
     """
     p = frac_bits(fmt) + 1
-    width = bitlen(sig)
+    width = sig.bit_length()
     if width < p + 2:
         # Make room for a guard bit below the result's LSB (exact: the bits are zero).
         sig <<= p + 2 - width
@@ -372,7 +330,7 @@ def add(a, b, fmt, fcr31):
         return a, 0
     ea = exponent(a, fmt)
     eb = exponent(b, fmt)
-    e = ea if ea < eb else eb
+    e = min(ea, eb)
     ma = significand(a, fmt) << (ea - e)
     mb = significand(b, fmt) << (eb - e)
     total = (mb if sb == 0 else -mb) + (ma if sa == 0 else -ma)

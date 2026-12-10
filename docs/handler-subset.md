@@ -122,13 +122,13 @@ module's integer constants (`EXC_RI`, `FCR31_CAUSE_E`, the masks imported from
 `not and or`, `in` against a tuple of constants; calls of three kinds only: the bus
 methods and `_exception` above, shared methods (rung 3: the FPU's five; linted as handlers
 are), and the pure helpers of the pure modules (`_bits.py`, `_softfloat.py`) or of the
-handler's own module, which see no `self` and call nothing but each other, `int` and
-`bool`; a pure helper is linted in its own module.
+handler's own module, which see no `self` and call nothing but each other and the listed
+builtins (below); a pure helper is linted in its own module.
 
 Not allowed: loops, comprehensions, lambdas, nested functions, `try`, `with`, `raise`,
 `global`, `nonlocal`, imports, `/`, `//`, `%`, `**`, floats, strings other than the
-docstring, lists, dicts, sets, `None`, `is`, attribute chains (`self.bus.read`), `getattr`
-and every other builtin. So there is **no dynamic dispatch**, **no I/O** and **no hidden
+docstring, lists, dicts, sets, `None`, `is`, attribute chains (`self.bus.read`; the one
+listed integer method aside), `getattr` and every builtin not listed below. So there is **no dynamic dispatch**, **no I/O** and **no hidden
 state**. Division (DIV, DDIV) uses `udivmod64` and `sdivmod64` of `_bits.py` (rung 1):
 restoring division written out as eight calls of eight one-bit steps (no loop), checked
 against Python's `divmod` in `tests/test_bits.py`; a generator may map them to its
@@ -136,8 +136,32 @@ target's own divide. A pure helper may call another one its caller's module did 
 import (the lint looks it up in `_bits.py`). The FPU's arithmetic (rung 3) will need its
 own helpers (integer rounding) under the same rule: rung 3's `_softfloat.py` keeps it
 (the significand division is 64 restoring steps, `wide_divmod`; the square root 96
-digit-by-digit steps, `isqrt`; the bit length a binary search written out, `bitlen`), so
-no loop appears there either.
+digit-by-digit steps, `isqrt`; the bit length `x.bit_length()`, a listed builtin since
+2026-12-10, which replaced the binary search written out, `bitlen`), so no loop appears
+there either.
+
+### Builtins
+
+Aubrey's rule (2026-12-10; emulator-lineage docs/proposals/2026-11-decisions.md, J2): a
+builtin is allowed in handlers and pure helpers only if it is **pure and deterministic,
+with no hidden state; integer-only; and given an exact Rust equivalent here**. A named
+primitive with a one-instruction Rust form is easier for a generator to read than the hand
+code it replaces (sh4-python's bit-count loop ran 28x slower on PyPy; this core's 12-step
+`bitlen` was the same function written out). The lint (`BUILTINS`, `BUILTIN_ARITY`,
+`INT_METHODS` in tests/test_handler_subset.py) and this table change together.
+
+| Python | Rust equivalent | Notes |
+| --- | --- | --- |
+| `x.bit_length()` | `64 - x.leading_zeros()` on a u64 (`u64::BITS - x.leading_zeros()`); `128 - x.leading_zeros()` on a u128; on a signed value `BITS - x.unsigned_abs().leading_zeros()` | called on an integer, no arguments; `round_pack`'s significand width (the old `bitlen` took values up to 2^4096: where a significand is wider than 128 bits, a Rust tier uses its wide integer's own leading-zero count) |
+| `min(a, b)` | `a.min(b)` | exactly two integer arguments (never an iterable); `add`'s common exponent, before a hand conditional |
+| `int(c)` | `c as u64` / `u64::from(c)` (`c` a bool) | one argument |
+| `bool(x)` | `x != 0` | one argument |
+
+Candidates, **not allowed** until a handler or helper would use one: `abs(x)` (`x.abs()` /
+`unsigned_abs()`), `max(a, b)` (`a.max(b)`). The lint takes `x.bit_length()`'s receiver as
+an integer unless it can see otherwise: a comparison, `not`, a boolean operation,
+`bool(...)`, a tuple, a non-integer constant (`True` included), `self` or a function's name
+is rejected.
 
 ## Timing
 
@@ -175,7 +199,11 @@ handlers; 580 at rung 3, 405 at rung 2, 384 at rung 1, 42 at rung 0):
   directly, a call below the bus methods, the translation, exception entry, a rebinding of
   `gpr`, a read of write-only state, a write to the PC, an unknown name, a builtin off the
   list, a float, a list, a lambda, a return value, `global`, `try`, `None`/`is`, modulo),
-  two data accesses, and six effects outside their class (31).
+  two data accesses, and six effects outside their class (31). **Since 2026-12-10, 32
+  seeded faults** (622 tests): the builtin rule added `max` and `abs` (candidates), `min`
+  of one iterable, an integer method off the list (`to_bytes`), and `bit_length` with an
+  argument, on a comparison, on `True`, on a helper's name, and not called. The clean
+  handler calls `min`, `int` and `bit_length`.
 
 `python tests/test_handler_subset.py` prints each handler's footprint (state read, state
 written, calls, data accesses).

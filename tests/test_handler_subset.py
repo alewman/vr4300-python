@@ -72,7 +72,33 @@ CONTROL = {"_exception": 0, "_cp0_read": 0, "_cp0_write": 0, "_set_lladdr": 0,
 #: Methods the handlers share, linted with the same rules as the handlers (rung 3: the FPU
 #: family's register views and its end of operation, _fpu.py).
 HELPERS = frozenset({"_fs", "_fgr_read32", "_fgr_write32", "_fgr64", "_fpu_store"})
-BUILTINS = frozenset({"int", "bool"})
+#: Builtins a handler or helper may name: each pure and deterministic, with no hidden
+#: state, integer-only, and given an exact Rust equivalent in docs/handler-subset.md
+#: ("Builtins"; Aubrey 2026-12-10), each with its argument count. ``min`` takes exactly
+#: two integers (``a.min(b)``; the soft-float's common exponent).
+BUILTINS = frozenset({"int", "bool", "min"})
+BUILTIN_ARITY = {"int": 1, "bool": 1, "min": 2}
+#: Integer methods, called on an integer with no arguments: ``x.bit_length()`` is Rust's
+#: ``64 - x.leading_zeros()`` (``128 -`` on a u128). Same rule as BUILTINS.
+INT_METHODS = frozenset({"bit_length"})
+
+
+def _not_an_integer(node: ast.expr, functions: dict) -> bool:
+    """Whether the lint can see that ``node`` is not an integer (a bool, a tuple, a string,
+    a function); a name or an arithmetic expression it takes as one."""
+    if isinstance(node, ast.Constant):
+        return type(node.value) is not int
+    if isinstance(node, ast.Tuple | ast.Compare | ast.BoolOp):
+        return True
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id == "bool"
+    if isinstance(node, ast.Name):
+        return node.id in functions or node.id in BUILTINS or node.id == "self"
+    return False
+
+
 #: A VR4300 instruction reaches memory in one DC stage at most (UM 4.1, Table 4-1).
 DATA_ACCESSES = 1
 
@@ -300,11 +326,19 @@ def check_function(
                 bad(node, f"name {name!r} is not a parameter, local, constant or helper")
         elif isinstance(node, ast.Attribute):
             base = node.value
+            attr = node.attr
+            parent = parents.get(node)
+            if attr in INT_METHODS and not (isinstance(base, ast.Name) and base.id == "self"):
+                if not (isinstance(parent, ast.Call) and parent.func is node):
+                    bad(node, f"{attr} only called")
+                elif parent.args or parent.keywords:
+                    bad(node, f".{attr}() takes no arguments")
+                if _not_an_integer(base, module.functions):
+                    bad(node, f".{attr}() on a value that is not an integer")
+                continue
             if not (isinstance(base, ast.Name) and base.id == "self"):
                 bad(node, f"attribute .{node.attr} of something other than self")
                 continue
-            attr = node.attr
-            parent = parents.get(node)
             called = isinstance(parent, ast.Call) and parent.func is node
             if called:
                 if attr in BUS or attr in CONTROL or attr in HELPERS:
@@ -359,6 +393,8 @@ def check_function(
                     bad(node, f"call of {func.id!r}: not a pure helper")
                 elif func.id in module.functions:
                     fp.calls.add(func.id)
+                elif len(node.args) != BUILTIN_ARITY[func.id] or node.keywords:
+                    bad(node, f"{func.id} takes exactly {BUILTIN_ARITY[func.id]} argument(s)")
             elif not isinstance(func, ast.Attribute):
                 bad(node, "calls only by name")
         elif isinstance(node, ast.Assign | ast.AugAssign):
@@ -507,6 +543,7 @@ def test_the_lint_passes_a_clean_handler():
         "        if gpr[rt] == 0:\n"
         "            self._exception(EXC_RI)\n"
         "        self.delay_target = (self.pc + 4) & M64\n"
+        "        self.lo = min(gpr[rt].bit_length(), int(rt > rs))\n"
     )
 
 
@@ -536,6 +573,16 @@ def test_the_lint_passes_a_clean_handler():
         "        try:\n            pass\n        except Exception:\n            pass\n",  # try
         "        self.gpr[1] = self.gpr[2] if self.gpr[3] is None else 0\n",  # None, 'is'
         "        self.gpr[1] = self.gpr[2] % 3\n",  # modulo
+        # The builtin rule (Aubrey 2026-12-10): pure integer builtins with a Rust equivalent.
+        "        self.gpr[1] = max(op, 1)\n",  # a candidate builtin, not yet allowed
+        "        self.gpr[1] = abs(op)\n",  # a candidate builtin, not yet allowed
+        "        self.gpr[1] = min(op)\n",  # min of one iterable
+        "        self.gpr[1] = op.to_bytes(8)\n",  # an integer method off the list
+        "        self.gpr[1] = op.bit_length(2)\n",  # bit_length with an argument
+        "        self.gpr[1] = (op > 1).bit_length()\n",  # bit_length on a comparison
+        "        self.gpr[1] = True.bit_length()\n",  # bit_length on a bool
+        "        self.gpr[1] = sext32.bit_length()\n",  # bit_length on a helper
+        "        self.gpr[1] = op.bit_length\n",  # bit_length not called
     ],
 )
 def test_the_lint_catches_a_seeded_fault(fault):

@@ -555,6 +555,11 @@ RUNG4 = 54
 RUNG5 = 74
 
 
+#: Seconds one gate run may take on one mutant (the whole suite takes about 30-60 s on a
+#: loaded machine); past it the run is killed and the fault counts as caught.
+GATE_LIMIT = 900
+
+
 def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | None = None) -> bool:
     """True when the suite (or, with ``lockstep``, a replayed lockstep) catches ``fault``."""
     name, old, new, _why = fault
@@ -569,14 +574,18 @@ def run(fault: tuple[str, str, str, str], python: str, lockstep: list[str] | Non
         env = {**os.environ, "VR4300_SRC": str(copy), "PYTHONDONTWRITEBYTECODE": "1"}
         if lockstep:
             return any(_replay(stem, python, env) for stem in lockstep)
-        result = subprocess.run(
-            [python, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", str(ROOT / "tests")],
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [python, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", str(ROOT / "tests")],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=GATE_LIMIT,
+            )
+        except subprocess.TimeoutExpired:
+            return True  # a hang is a catch
         return result.returncode != 0
 
 
@@ -596,9 +605,17 @@ def _replay(stem: str, python: str, env: dict) -> bool:
     if rung2:
         command.append("--rung2")
         command += ["--iterations", "1"] if stem == "COP0Register" else []
-    result = subprocess.run(
-        [*command, "--trace", str(record)], env=env, capture_output=True, text=True, check=False
-    )
+    try:
+        result = subprocess.run(
+            [*command, "--trace", str(record)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GATE_LIMIT,
+        )
+    except subprocess.TimeoutExpired:
+        return True  # a hang is a catch (and fails a clean run, as it should)
     return result.returncode != 0
 
 
