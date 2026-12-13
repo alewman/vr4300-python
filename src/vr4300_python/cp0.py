@@ -30,9 +30,16 @@ PERR, CACHEERR, TAGLO, TAGHI, ERROREPC = 26, 27, 28, 29, 30
 #: register (TEST ROM: nemu64-test cop0 ``UnusedRegisters*``, three tests).
 RESERVED = (7, 21, 22, 23, 24, 25, 31)
 #: Half-PClocks from the start of an instruction that writes Count to the first moment its
-#: divide-by-two may advance it (rung 5, decision 52; FITTED to nemu64-test timing
-#: ``HalfCycleExactCalibration`` and the measurement harness that relies on it).
+#: divide-by-two may advance it (rung 5, decision 52; the phase modulo 4 from nemu64-test
+#: timing ``HalfCycleExactCalibration`` and the measurement harness that relies on it).
 COUNT_PHASE_AFTER_WRITE = 2
+#: The increments of that divide-by-two that a write to Count swallows: the written value
+#: holds through the next three instructions after a 2-PCycle MTC0 and the first increment
+#: is seen five PClocks after the write's start (decision 62; TEST ROM: nemu64-test 9a8b9f7
+#: cop0 ``CountHazards``, MTC0 then four MFC0 read the value, the value, the value, the
+#: value + 1; libdragon e356bf3 ``test_ticks``, an MFC0 right after the MTC0 reads the value
+#: written; the mechanism, a write landing late in the MTC0's pipeline, HYPOTHESIS).
+COUNT_HOLD_AFTER_WRITE = 2
 #: Half-PClocks between Count reaching Compare and IP7 being visible in Cause: one PClock
 #: (rung 5, decision 53; FITTED to nemu64-test cop0 ``CompareInterruptSignalling2``, whose
 #: loop counts (offset - 2) / 3 iterations: an MFC0 of Cause in the PCycle in which Count
@@ -144,8 +151,12 @@ class CP0:
             # A write to Count also sets the phase of its divide-by-two: the next increment
             # comes one PCycle into the writing instruction, then every two PCycles (TEST
             # ROM: nemu64-test 9a8b9f7 timing ``HalfCycleExactCalibration``, reads two NOPs
-            # after the MTC0 differ by 1, 0, 1; the absolute phase FITTED, decision 52).
-            self.count_phase = (self.time + COUNT_PHASE_AFTER_WRITE) & 3
+            # after the MTC0 differ by 1, 0, 1; decision 52), and the write swallows the
+            # first COUNT_HOLD_AFTER_WRITE of them (TEST ROM: nemu64-test ``CountHazards``,
+            # libdragon ``test_ticks``; decision 62). count_phase keeps both: the phase in
+            # bits 1-0, the increments still to swallow above them.
+            phase = (self.time + COUNT_PHASE_AFTER_WRITE) & 3
+            self.count_phase = phase | COUNT_HOLD_AFTER_WRITE << 2
 
     def _tlb_read(self, index: int) -> None:
         """TLBR (UM p.533): the entry at ``index`` into PageMask, EntryHi, EntryLo0/1. The
@@ -427,7 +438,8 @@ class CP0:
             if start < 0:
                 cp0[CAUSE] |= IP7
                 return
-            # Count's increments come at the times t with (t - count_phase) % 4 == 0
+            # Count's increments come at the times t with (t - count_phase) % 4 == 0 (the
+            # swallowed ones already skipped by the step: cpu.py)
             first = start + 1 + ((self.count_phase - start - 1) & 3)
             due = first + 4 * before + IP7_LAG
             if due <= self.time:

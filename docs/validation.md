@@ -196,7 +196,7 @@ What the timing judge cannot see: stage-internal order (where a stall falls amon
 PCycle's phases), the ITM stall, the store-then-load stall (no row has a load right after
 a store), and anything a measurement loop's calibration hides (the absolute Count phase).
 
-## Downstream finding: Count read right after a write (2026-12-12, not fixed)
+## Downstream finding: Count read right after a write (2026-12-12; settled 2026-12-13, decision 62)
 
 Found by n64-python running libdragon's test suite (`tests/test_ticks.c`, libdragon `e356bf3`,
 Unlicense; built by emu-tools-gpl `tools/n64-testroms` 0.1.0, `testrom.z64` SHA-1
@@ -229,12 +229,45 @@ Unlicense; built by emu-tools-gpl `tools/n64-testroms` 0.1.0, `testrom.z64` SHA-
   then the `cop0hazard` build's absolute reads (rung 6). Downstream (n64-python, n64-rust) take
   the fix by repin.
 
+### Settled (2026-12-13): decision 62
+
+Times below in half-PClocks from the start of the MTC0 (2 PCycles, decision 55); a read at
+time t sees every increment at or before t.
+
+- **The absolute reads.** nemu64-test 9a8b9f7 cop0 `CountHazards` (MIT; a cop0hazard-build
+  test, TEST ROM: its author's console) runs NOP, MTC0 Count, then four MFC0 Count (reads at
+  4, 6, 8, 10) and expects the value, the value, the value, the value + 1, for 0, 100, 0x1234,
+  0x8000000, 0xFFFFFFFC and 0xFFFFFFFF. With `HalfCycleExactCalibration`'s deltas (reads at
+  8, 10, 12, 14 differ by 1, 0, 1) the increments come at 10, 14, 18 ... : decision 52's
+  phase (2 modulo 4) with the increments at 2 and 6 swallowed. That is decision 62. It also
+  gives `test_ticks`'s first part (a read at 4: the value) and leaves every timing row's
+  difference alone (the measurement loop reads Count 12 or more half-PClocks after its
+  calibration MTC0, past the swallowed ones).
+- **No rule passes `test_ticks`'s second part with them.** In the e356bf3 build
+  (`testrom.elf`, disassembled with the family's toolchain, emu-tools-gpl
+  `tools/mips64-toolchain`), the MTC0 sits in `JAL get_ticks`'s delay slot and `get_ticks()`
+  reads Count after calling `disable_interrupts()`: 12 instructions and one load interlock
+  (`LW v0` then `BLTZ v0`) after the MTC0, the read at 30. `CountHazards` puts the first
+  increment at 10, so a console that passes it cannot read the written value at 30: the second
+  part fails on the console too (HYPOTHESIS: inferred from `CountHazards`, no console run of
+  e356bf3 seen). The core now reads **value + 6** there (0x00000006, 0x00000005); before, +8;
+  ares v148 +8 (OBSERVED, above).
+- **Why the test expects it.** libdragon's history (GitHub, read 2026-12-13): `test_ticks.c`
+  last changed at `849f280` (2024-04-24), when `get_ticks()` read Count first (a 64-bit
+  accumulator, no call before the MFC0: the read right after the MTC0 in the delay slot, at
+  4, as the first part's); `2350c13` (2026-06-21, "n64sys: make get_ticks() interrupt-safe")
+  put `disable_interrupts()` before the read and left the test as it was. The second part's
+  expectation is the older code's; the test is flagged `TEST_FLAGS_NO_EMULATOR`, so the suite's
+  emulator build never runs it.
+- **What would change it.** A console run of e356bf3's `test_ticks` passing (it would
+  contradict `CountHazards`); a judge reading Count four or more instructions after a write.
+
 ## What no judge decides
 
 - The multiplication bug's exact conditions (no test ROM we hold; U9).
 - Behaviour in the undefined CACHE combinations and on uncached addresses (U12).
 - SysAD external requests (U13).
 - Anything stage-internal (why a stall is where it is) beyond its total.
-- The absolute phase of Count after a write, and IP7's exact lag (decisions 52-53: each
-  fitted to a test that fixes it only within a range). For Count, libdragon's `test_ticks`
-  now disagrees with the fitted phase (the downstream finding above).
+- IP7's exact lag (decision 53: fitted to a test that fixes it only within a range). Count's
+  absolute reads after a write are judged since decision 62 (`CountHazards`, the finding
+  above); Count's phase before any write is not.

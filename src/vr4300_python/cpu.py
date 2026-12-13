@@ -343,9 +343,18 @@ class VR4300(
                 random = 31
         cp0[CP0_RANDOM] = random
         # Count advances every second PClock from its phase (pipeline.py); IP7 rises
-        # IP7_LAG half-PClocks after Count reaches Compare (cp0.py)
+        # IP7_LAG half-PClocks after Count reaches Compare (cp0.py). The first increments
+        # after a write to Count are swallowed (count_phase's bits above 1-0, decision 62):
+        # the step's first ones, so the rest start that many divide-by-two periods later
         phase = self.count_phase
         ticks = ((self.time - phase) >> 2) - ((start - phase) >> 2)
+        if ticks and phase > 3:
+            held = phase >> 2
+            if held > ticks:
+                held = ticks
+            ticks -= held
+            start += 4 * held
+            self.count_phase = phase - 4 * held
         if ticks or self.ip7_due:
             self._tick_count(ticks, start)
 

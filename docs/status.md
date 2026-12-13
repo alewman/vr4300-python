@@ -45,6 +45,9 @@ tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine 
 | 5 board side | nemu64-test `timing` build through n64-python's board (`run_nemu64.py --build timing`, this core's working tree on `PYTHONPATH`, then pinned) | **22 / 26 pass** (was 10): cop0 **4 / 4** (Compare (signalling 2) 666 for 666), rsp_timing 4 / 4, timing **14 / 18** (every CPU row: Just NOPs, half-cycle calibration, single instructions, MULT/DIV to MFLO, Exceptions, the cached loads and stores, COP1 32 and 64, the write buffer, CPU and COP1 register dependency, the likely branch, Repeated MFC0 Count, the cache size); "Failed 21 of 1604" (was 1338): the four left are the board's `LoadMiss*` and `LoadFromUncached*` (n64-python M6) | 2026-12-08 |
 | 5 board side, with M6 | the same build, n64-python with its M6 RDRAM time and the VI's share, this core with decision 61 (an uncached read with a miss's stall) | **26 / 26 pass**, "Failed 0 of 1604": LoadMiss (VI off) median 41, LoadFromUncached (VI off) median 32-33, the VI-on rows within their ranges (n64-python status.md, "M6") | 2026-12-08 |
 | 5 board side | nemu64-test `cycle` feature build (built this sitting, SHA-256 `e4d66405...`, n64-python validation.md) | **0 / 12** before and after (13 values): stage-level corners outside decision 2's model: self-modifying code inside a fetched block (6), a CTC1-raised exception followed by MFC1/MFC2 (2), a branch inside a delay slot adding its offset to the jump's target (4): classified, rung 6 or a stage-level refinement | 2026-12-08 |
+| decision 62 unit tests | nemu64-test cop0 `CountHazards` (cop0hazard build, tier 3) and libdragon `test_ticks`'s first part, restated; Count's first increment timing IP7 | `tests/test_pipeline.py`: 2 tests added (six values times four starting phases: v, v, v, v + 1; IP7 from half-PClock 12 after MTC0 Count <- 0 with Compare = 1) | 2026-12-13 |
+| decision 62 gate | seeded one-line faults | **96 / 96** caught, all rungs (the 95 before; decision 62's fault, a write swallowing no increment, caught; "a write to Count leaving its phase" re-anchored on the new line, unchanged in effect) |  2026-12-13 |
+| decision 62 board side | libdragon e356bf3 `testrom` through n64-python (`run_libdragon.py --case testrom`, this core's working tree on `PYTHONPATH`) | `test_ticks`: the first part passes (was 0x00000001 and 0x00000000); the second fails, **0x00000006 and 0x00000005** through `get_ticks()` (was not reached; ares +8), as decision 62 predicts and as the console would too (validation.md, "Settled") | 2026-12-13 |
 | 6 | not started | | |
 
 "Matches MAME" is about the disassembler's text and the agreement of two decoders, not about
@@ -57,10 +60,10 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
 ~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
-nice .venv/bin/python -m pytest -q                                           # 2227 passed (CPython 3.14.4)
-nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2227 passed (PyPy 7.3.23, Python 3.11)
+nice .venv/bin/python -m pytest -q                                           # 2238 passed (CPython 3.14.4)
+nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2238 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
-nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 95 / 95 caught (about 70 min on a loaded machine; --nemu64-only: era3-28's 8; --rung4-only: 20; --rung5-only: 21)
+nice python3 scripts/seeded_faults.py --python .venv/bin/python             # 96 / 96 caught (about 70 min on a loaded machine; --nemu64-only: era3-28's 8; --rung4-only: 20; --rung5-only: 22)
 nice python3 validation/run_cputest.py -- --resync                           # rung 1 replay: 45 / 45 (about 5 min; CPUTIMINGNTSC alone 3); without --resync the five ROMs with classified MAME differences stop at their first one (40 / 45)
 nice python3 validation/run_cputest.py --folder Exceptions -- --resync       # rung 2 replay: 17 / 17
 nice python3 validation/run_cputest.py --folder CP0 -- --resync              # rung 2 replay: 2 / 2

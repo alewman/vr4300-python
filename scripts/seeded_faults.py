@@ -488,9 +488,15 @@ FAULTS = [
     ),  # fmt: skip
     (
         "cp0.py",
-        "            self.count_phase = (self.time + COUNT_PHASE_AFTER_WRITE) & 3\n",
+        "            self.count_phase = phase | COUNT_HOLD_AFTER_WRITE << 2\n",
         "            pass\n",
         "a write to Count leaving its phase",
+    ),
+    (
+        "cp0.py",
+        "COUNT_HOLD_AFTER_WRITE = 2\n",
+        "COUNT_HOLD_AFTER_WRITE = 0\n",
+        "a write to Count swallowing no increment (decision 62's fault: the read after it +1)",
     ),
     ("cp0.py", "IP7_LAG = 2\n", "IP7_LAG = 0\n", "IP7 seen in the PCycle Count reaches Compare"),
     (

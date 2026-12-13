@@ -285,6 +285,39 @@ def test_a_write_to_count_sets_its_phase():
         assert (a1 - a0, a2 - a1, a3 - a2) == (1, 0, 1)
 
 
+def test_a_write_to_count_holds_through_three_reads():
+    # TEST ROM nemu64-test 9a8b9f7 cop0 CountHazards (a cop0hazard-build test): NOP, MTC0
+    # Count, then four MFC0 Count read the value, the value, the value, the value + 1, for
+    # six values (0xFFFFFFFF wrapping to 0); and libdragon e356bf3 test_ticks, the inlined
+    # TICKS_READ() right after C0_WRITE_COUNT reads the value written (decision 62)
+    for value in (0, 100, 0x1234, 0x8000000, 0xFFFFFFFC, 0xFFFFFFFF):
+        for before in range(4):
+            words = [NOP, mtc0(T0, COUNT)]
+            words += [mfc0(A0, COUNT), mfc0(A1, COUNT), mfc0(A2, COUNT), mfc0(A3, COUNT)]
+            core, _ = core_for(words)
+            core.time = before  # any half-PClock phase
+            core.gpr[T0] = value
+            for _ in words:
+                core.step()
+            reads = tuple(core.gpr[r] & 0xFFFFFFFF for r in (A0, A1, A2, A3))
+            assert reads == (value, value, value, (value + 1) & 0xFFFFFFFF)
+
+
+def test_the_first_count_after_a_write_times_ip7():
+    # decision 62 with decision 53: after MTC0 Count <- 0 (2 PCycles), the first increment
+    # comes five PClocks after the MTC0's start, so Count reaches Compare = 1 at time 10 and
+    # IP7 is seen from time 12: an MFC0 of Cause at 10 does not see it, one at 12 does
+    words = [mtc0(R0, COUNT), NOP, NOP, NOP, mfc0(T0, CAUSE), mfc0(T3, CAUSE)]
+    core, _ = core_for(words)
+    core.cp0[STATUS] = 0  # interrupts off
+    core.cp0[COUNT], core.cp0[COMPARE] = 0x55, 1
+    for _ in words:
+        core.step()
+    assert not core.gpr[T0] & IP7 and core.gpr[T3] & IP7
+    # the second increment at 14, the end of the last MFC0; the phase left, nothing held
+    assert core.cp0[COUNT] == 2 and core.count_phase == 2
+
+
 def test_ip7_is_seen_one_pclock_after_count_reaches_compare():
     # UM 6.3.4 gives no timing; TEST ROM cop0 CompareInterruptSignalling2 (its loop count
     # (offset - 2) / 3) needs an MFC0 of Cause in the PCycle Count reaches Compare not to see

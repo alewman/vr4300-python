@@ -68,7 +68,13 @@ the slot's instruction is fetched and then discarded).
 Count advances every second PClock counted from the write, so the first increment comes
 two PClocks after it (TEST ROM ``HalfCycleExactCalibration``: "Writing to COUNT should set
 cycles precisely, eliminating any half-cycles that might be present"; the four reads two
-NOPs after the MTC0 differ by 1, 0, 1). ``count_phase`` (0-3 half-PClocks) holds it.
+NOPs after the MTC0 differ by 1, 0, 1). The write also swallows the first two of those
+increments (decision 62): the value written reads back through the next three instructions
+and the first increment is seen five PClocks after the write's start (TEST ROM nemu64-test
+``CountHazards``: MTC0, then four MFC0 read the value three times, then the value + 1;
+libdragon ``test_ticks``: an MFC0 right after the MTC0 reads the value). ``count_phase``
+holds both: the phase (0-3 half-PClocks) in bits 1-0, the increments still to swallow
+above them.
 """
 
 from __future__ import annotations

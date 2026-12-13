@@ -44,7 +44,8 @@ class ChipState:
     write_buffer: tuple[int, ...]  # the times (half-PClocks) its entries finish, oldest first
     load_dest: int  # the GPR the previous instruction loaded, for the load interlock (0: none)
     fpu_dest: int  # the fd the previous FPU operation wrote, for the FPU's interlock (-1: none)
-    count_phase: int  # Count's divide-by-two phase in half-PClocks, set by a write to Count
+    count_phase: int  # Count's divide-by-two phase in half-PClocks (bits 1-0) and the
+    # increments a write to Count still swallows (above them, 0-2), set by a write to Count
     ip7_due: int  # the time (half-PClocks) a Count/Compare match's IP7 is due (0: none)
     time: int  # half-PClocks since construction
 
