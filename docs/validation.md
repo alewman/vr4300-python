@@ -196,6 +196,39 @@ What the timing judge cannot see: stage-internal order (where a stall falls amon
 PCycle's phases), the ITM stall, the store-then-load stall (no row has a load right after
 a store), and anything a measurement loop's calibration hides (the absolute Count phase).
 
+## Downstream finding: Count read right after a write (2026-12-12, not fixed)
+
+Found by n64-python running libdragon's test suite (`tests/test_ticks.c`, libdragon `e356bf3`,
+Unlicense; built by emu-tools-gpl `tools/n64-testroms` 0.1.0, `testrom.z64` SHA-1
+`080fac06d6f1c44cf07b6b81d9368a23e6f99fc3`) through the board at n64-python `75fa7ba`
+(this core at `5baa663`). Reported here, the core being where Count's phase is defined
+(decision 52); not fixed.
+
+- **What the test expects (TEST ROM, the authors' consoles; verdicts not captured by us).**
+  With interrupts off and the loop run twice so it sits in the I-cache, `MTC0 Count` with 0
+  followed directly by `MFC0 Count` reads 0, and the same with 0xFFFFFFFF reads 0xFFFFFFFF
+  (the inlined `TICKS_READ()`, assertion at `test_ticks.c:97`). Its second part does the same
+  through a function call (`get_ticks()`), the read a few instructions after the write, and
+  expects the same values. The test is flagged too strict for emulators (`TEST_FLAGS_NO_EMULATOR`,
+  skipped in the suite's emulator build), so it is a console expectation.
+- **This core, through the board.** The first part fails: it reads **0x00000001 and 0x00000000**,
+  the value written plus one. Decision 52 puts the first increment one PCycle into the writing
+  instruction, so the very next instruction's read already sees it; the test says a read in the
+  next instruction does not. Decision 52's absolute phase was FITTED (HalfCycleExactCalibration
+  fixes it only modulo its reads), so this is the first judge that bears on it.
+- **ares v148 (`0aafd85`, OBSERVED, emu-tools `tools/ares` 0.2.0).** Passes the first part and
+  fails the second: **0x00000008 and 0x00000007** through `get_ticks()`. Not a vote: a lead that
+  ares's phase differs from ours, and that neither matches every read distance.
+- **Repro.** `EMU_TOOLS_GPL=… PYPY_GC_NURSERY=1M python3 validation/run_libdragon.py --python
+  .venv-pypy/bin/python --out DIR --case testrom` in n64-python (about 14 minutes), then the
+  lines after `**** Starting test: test_ticks` in `DIR/testrom/isviewer.txt`. A unit test here
+  needs only: MTC0 Count, r ; MFC0 r2, Count (and the same with a few instructions between, as
+  `get_ticks()` compiles), from the I-cache, reading the written value.
+- **What would settle it.** The relation between the write and the next increment that makes
+  both parts read back the written value (and keeps HalfCycleExactCalibration's deltas 1, 0, 1),
+  then the `cop0hazard` build's absolute reads (rung 6). Downstream (n64-python, n64-rust) take
+  the fix by repin.
+
 ## What no judge decides
 
 - The multiplication bug's exact conditions (no test ROM we hold; U9).
@@ -203,4 +236,5 @@ a store), and anything a measurement loop's calibration hides (the absolute Coun
 - SysAD external requests (U13).
 - Anything stage-internal (why a stall is where it is) beyond its total.
 - The absolute phase of Count after a write, and IP7's exact lag (decisions 52-53: each
-  fitted to a test that fixes it only within a range).
+  fitted to a test that fixes it only within a range). For Count, libdragon's `test_ticks`
+  now disagrees with the fitted phase (the downstream finding above).
