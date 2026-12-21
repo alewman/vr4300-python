@@ -59,7 +59,7 @@ behaviour open, the choice is provisional and named (docs/decode.md, C6-C8).
 ```sh
 cd vr4300-python
 python3 -m venv .venv && .venv/bin/pip install "pytest>=8"                 # once
-~/.local/bin/pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
+pypy3.11 -m venv .venv-pypy && .venv-pypy/bin/pip install "pytest>=8"
 nice .venv/bin/python -m pytest -q                                           # 2238 passed (CPython 3.14.4)
 nice env PYPY_GC_NURSERY=1M .venv-pypy/bin/python -m pytest -q               # 2238 passed (PyPy 7.3.23, Python 3.11)
 python3 scripts/gen_decode.py --check                                        # decode table up to date
@@ -80,7 +80,7 @@ python -I scripts/fetch_references.py                                        # k
 nice python3 -I scripts/mame_trace.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64 \
     --frames 60 --opcode --no-regs                                           # about 9 min, 1.46 GB
 nice python3 -I scripts/mame_dasm_probe.py reference/src/krom-n64/CPUTest/CPU/ADD/CPUADD.N64   # 20 s
-nice env PYPY_GC_NURSERY=1M ~/.local/bin/pypy3.11 scripts/compare_disasm.py \
+nice env PYPY_GC_NURSERY=1M pypy3.11 scripts/compare_disasm.py \
     tests/mame_traces/CPUADD-maincpu-op/T.trace --probe tests/mame_traces/dasm-probe          # 25 s
 ```
 
@@ -207,7 +207,7 @@ the timer's Count where IP7 rises, an interrupt's boundary.
 
 **Seeded faults through the lockstep** (`scripts/seeded_faults.py --rung2-only --lockstep
 ExceptionSyscallDelay ExceptionTLBReadMissNestedDelay ExceptionUnaligned ExceptionTEQDelay
-COP0Register --python ~/.local/bin/pypy3.11`): 4 / 14 caught (BD in a delay slot, a refill
+COP0Register --python pypy3.11`): 4 / 14 caught (BD in a delay slot, a refill
 at the general vector, the address-error load writing rt, EPC overwritten under EXL).
 Missed, each for a reason: Cause.CE kept and the XTLB vector never used (the mutant then
 agrees with MAME, whose differences are classified), MTC0 moving 32 bits (krom's programs
@@ -267,7 +267,7 @@ first arrival at the final loop; classified as in validation.md "Rung 3 results"
 | FPUCompare-c.eq.s .. c.un.s (16) | 1,464,447-1,464,604 each, 23,431,909 in all | 13 each in LE, LT, NGE, NGL, NGLE, NGT, SEQ, SF (104); 0 in the 8 others | CP1CULE, CP1CULT, CP1CUN | 1,415,259, 1,415,259, 1,414,409 | 0 |
 
 **Seeded faults through the lockstep** (`scripts/seeded_faults.py --rung3-only --lockstep
-CP1ADD CP1CVT COP1FullMode FPUCompare-c.lt.s CP1ROUND --python ~/.local/bin/pypy3.11`):
+CP1ADD CP1CVT COP1FullMode FPUCompare-c.lt.s CP1ROUND --python pypy3.11`):
 1 / 8 caught (the FR = 0 pairing reversed, by COP1FullMode). Missed, each for a reason:
 krom's programs round to nearest (RP ignored), never read FCR31 after an inexact operation
 and MAME leaves its Cause and Flag bits anyway (flags not sticky, Cause not replaced: the
@@ -307,8 +307,9 @@ Config.K0, the TLB's C, xkphys), Random's reset two instructions after an MTC0 t
 the snapshot carries all of it. docs/caches.md is the account, decisions.md rows 43-51 the
 provisional choices. Not built: the COp, DCB, LDI and multiply interlocks, the cache-miss
 restart's phase (rung 5); the cache-error exception (no parity on this part, UM B.1.2).
-N64-Cache-Emulation-Tests owed (no prebuilt ROM; no licence: run only, and building needs a
-MIPS GCC from emu-tools-gpl).
+N64-Cache-Emulation-Tests owed (no prebuilt ROM; no licence: built and run from
+emu-tools-gpl only, which does not build it yet; this repository's pin was dropped
+2026-12-21).
 
 ## What rung 5 built, and what it did not
 

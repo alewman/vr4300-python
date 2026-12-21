@@ -7,7 +7,9 @@ about the chip are not code; other emulators run only as closed boxes; permissiv
 used with their notice kept. Written 2026-12-04 (work-queue task era3-11) at rung 1
 (`ad92786`); every later rung adds its rows (rung 2: era3-26, the cp0.py and test_cp0.py rows; krom's
 CP0 and Exceptions programs run as test programs, their pictures read as judges; rung 3:
-era3-27, the _fpu.py, _softfloat.py and test_fpu.py rows, krom's CP1 programs).
+era3-27, the _fpu.py, _softfloat.py and test_fpu.py rows, krom's CP1 programs; rungs 4-5,
+decisions 61-62 and the handler subset's builtins: added 2026-12-21 with the public-readiness
+check, below).
 
 ## Sources by licence verdict
 
@@ -18,8 +20,11 @@ era3-27, the _fpu.py, _softfloat.py and test_fpu.py rows, krom's CP1 programs).
 | code OK; read for facts (tier 3) | nemu64-test and n64-systemtest (MIT, lemmy-64) | `9a8b9f7`, `196f542` | their expectations cited where the manual says "undefined" (divide by zero, LL/SC, shifts); each such line HYPOTHESIS until the tests run here (era3-12). Nothing copied |
 | code OK, run as test programs (tier 3) | krom's PeterLemon/N64 (Unlicense) | `7085543` | the CPUTest programs of rungs 1-3 (run, with MAME's registers beside them; through n64-python's board, their pictures as judges) |
 | code OK with notice, run only so far | bigbass1997/n64-tests (BSD-2-Clause) | `68e4a9f` | pinned; not yet run |
-| run only, nothing committed | Dillonb/n64-tests (release zip), Mr-Wiseguy/N64-Cache-Emulation-Tests (no licence) | SHA-256, `149b01d` | pinned; not yet run |
+| run only, nothing committed | Dillonb/n64-tests (release zip of built ROMs, no licence) | SHA-256 | run through n64-python's board (26 / 26) |
+| closed box, never fetched here | Mr-Wiseguy/N64-Cache-Emulation-Tests (no licence; source only) | none (was `149b01d`) | nothing: pinned in `scripts/pinned_repos.json` until 2026-12-21, when the pin was dropped and the fetched copy moved aside, unopened, to a backup folder outside the repository (the family rule: an MIT repository keeps no unlicensed source). To be built and run from emu-tools-gpl |
+| code OK; read for facts (tier 3) | libdragon (Unlicense) `tests/test_ticks.c` at `e356bf3` and its GitHub history (`849f280`, `2350c13`) | `e356bf3` | decision 62's downstream finding: what `test_ticks` expects; its built `testrom.elf` (emu-tools-gpl `tools/n64-testroms`) disassembled in scratch with emu-tools-gpl `tools/mips64-toolchain` to count the instructions between the MTC0 and the read. Nothing copied |
 | code OK (permissive), pinned but **not opened** | cen64 `vr4300/` (BSD-3-Clause), ares `ares/n64/cpu/` (ISC) | `e0641c8`, `6e67c8b` | nothing yet (decode.md: not opened); detectors from a later rung |
+| closed box only | ares v148 (`0aafd85`, ISC; emu-tools `tools/ares` 0.2.0) | the built program | decision 62's finding: what ares reads in `test_ticks` (OBSERVED, a lead, not a vote); its source not opened for this core |
 | closed box only | MAME 0.285 `n64` (its `mips3` device files are BSD-3-Clause by their lines, read 2026-12-04 at `mame0285`, Aaron Giles; the driver not checked) | the installed binary | rung 1's register lockstep and the disassembly text (OBSERVED, tier 5); its source never opened |
 | closed box only, never fetched | mupen64plus (GPL-2.0), gopher64, r64emu, N64_MiSTer (GPL-3.0), simple64, Project64, Dillonb/n64 (no licence) | none | nothing |
 
@@ -34,6 +39,11 @@ era3-27, the _fpu.py, _softfloat.py and test_fpu.py rows, krom's CP1 programs).
 | `src/vr4300_python/_softfloat.py`, `_fpu.py` (rung 3) | written from UM chapters 7, 8 and 17, the n64brew COP1 page (facts) and the expectations of nemu64-test's `src/tests/cop1` (MIT, read for facts: special cases, ranges, half mode); the soft-float's method (exact value, one rounding, integers only) from sh4-python's `fpu.py` and docs/fpu.md (MIT, ours), read for its shape only, no code shared (another chip, another manual); no emulator's source opened (cen64, ares, MAME's source not read at rung 3) | clean |
 | `tests/test_fpu.py` (rung 3) | own; nemu64-test rows restated as bit patterns with its notice in the module docstring (MIT); host floats used only as the test's oracle | clean |
 | era3-28 changes (`bus.py` `drive`, `_branch.py`, `_system.py` COP2/BC0, `cp0.py`, `_loadstore.py`, `scripts/gen_decode.py`'s BC1 rows) | written from the failing rows of nemu64-test's run on n64-python's board and those tests' sources (`src/tests/{cart_memory,cop_unusable,exception_instructions,address_error_exception,jumps,rdram,tlb,tlb64}`, MIT, read for facts) and UM 6.3.6; no emulator's source opened | clean |
+| `src/vr4300_python/cache.py`, CACHE in `cpu.py`, Random's reset in `cp0.py` (rung 4) | written from UM chapter 11 (p.275-278, p.402-405, Tables 11-1 and 11-2) and the expectations of nemu64-test's `cache`, `cop0` and `address_error_exception` tests (MIT, read for facts in n64-python's `reference/src/nemu64-test`); no emulator's source opened | clean |
+| `src/vr4300_python/pipeline.py`, Count's phase and IP7 in `cp0.py` (rung 5, decisions 52-61) | written from UM chapters 3, 4, 7 and 12 (Tables 3-12, 7-14, 11-1) and nemu64-test's `timing` and `cop0` rows (MIT, read for facts); decision 61 FITTED with n64-python's RDRAM time; no emulator's source opened | clean |
+| decision 62 (`cp0.py`, `tests/test_pipeline.py`) | nemu64-test `CountHazards` (MIT, read for facts) and libdragon's `test_ticks` (Unlicense, above); ares run as a program only | clean |
+| the handler subset's builtins (`tests/test_handler_subset.py`, 2026-12-10) | the family's rule (emulator-lineage, ours) | clean |
+| `tests/test_cache.py`, `tests/test_pipeline.py` | own; nemu64-test rows restated as values with their test names, its notice in each module docstring (MIT) | clean |
 | `src/vr4300_python/disasm.py` | own; layout matched to MAME's output by running it, never its source | clean |
 | `scripts/`, `tests/`, `validation/` | own; the fetch scripts and handler lint follow the family's (MIT) | clean |
 | `tests/mame_traces/` | outputs of a closed box (MAME) on krom's test programs | outputs, not source |
@@ -44,10 +54,34 @@ None. krom's test ROMs carry Nintendo's IPL3 boot code (sources.md): fetched int
 `reference/` as test programs, run only, never committed. The PIF ROM and any IPL is the
 player's (`MAME_ROMPATH`), never copied. Nemu64-test, when built (era3-12), boots with
 libdragon's open IPL3 (Unlicense), so it carries no Nintendo code; its built ROM is pinned
-by SHA-256, never committed.
+by SHA-256, never committed. One slip, caught 2026-12-07: a `--from-reset` MAME run wrote its
+disassembly of the PIF boot ROM to an ignored trace file; it was moved out of the repository
+unopened and never committed, and since then `scripts/mame_trace.py` sends a from-reset
+run's disassembly to `/dev/null` (docs/mame-oracle.md).
+
+## The public-readiness check (2026-12-21)
+
+- pcengine-python's `scripts/provenance_check.py` run over this tree against
+  `reference/src` (462 files: ares's `ares/n64/cpu/`, cen64's `vr4300/`, krom's CPUTest,
+  nemu64-test, n64-systemtest, bigbass1997's n64-tests, all permissive): 13 file pairs with
+  hits, every one read. All are MIPS mnemonics in the opcode maps' order (`docs/isa.md`,
+  `data/um-opcode-figures.txt`, `scripts/gen_decode.py`, `disasm.py`, `docs/fpu.md`,
+  `docs/status.md`, `tests/test_fpu.py`: DOC, UM Figures 16-1 and 17-3, which cen64's and
+  ares's tables follow too) and CP0 register names in `disasm.py` (UM chapter 5). No
+  transcription found.
+- A scan of the tracked tree: no machine paths, user names or e-mail addresses but the
+  GitHub owner (two machine paths in docs replaced by words and `~/.local/bin/pypy3.11` by
+  `pypy3.11` in this pass; the git history keeps a few in commit messages and older docs); no
+  firmware or cartridge bytes (`validation/harness.py` names the PIF and IPL3 regions and
+  skips them; the tests' words are our own programs); SPDX headers on every source file (the
+  pins' JSON is data; `.gitignore` gained its header in this pass); LICENSE present; no
+  blob over 60 KB and no binary file in the history.
+- The unlicensed N64-Cache-Emulation-Tests pin dropped (above).
+- Dependencies: none at run time; `pip install -e '.[dev]'` takes pytest and ruff from PyPI.
 
 ## Author respect
 
 Nothing by, or derived from the work of, an author who objects to AI use (furrtek) is used
 or pinned here. None known: none of the sources above is in that lineage as
-emulator-lineage docs/sources.md records it (checked 2026-12-04).
+emulator-lineage docs/sources.md records it (checked 2026-12-04, and again 2026-12-21 against
+its "set aside (author's wishes)" rows).

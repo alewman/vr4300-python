@@ -20,7 +20,7 @@ trust their verdicts as theirs.
 | nemu64-test (thelemmy) and its predecessor n64-systemtest (lemmy-64) | 3 | MIT: code OK with notice | `9a8b9f7`, `196f542` | 1,125 listed tests: arithmetic 396, RSP 243, COP1 88, cache 53, TLB 46+11, COP0 44, exceptions, traps, timing 18; self-checking verdicts | only what its author measured; must be **built** (cargo + nust64): not built tonight |
 | krom's N64 tests (PeterLemon/N64: CPUTest/CPU, CP0, CP1, Exceptions) | 3 | Unlicense | `7085543` | per-instruction results on screen, hardware photos (PNG) beside many | timing; verdict by picture compare, so a renderer is needed (or a RAM-result read) |
 | Dillon's n64-tests (26 per-instruction ROMs) | 3 | none stated: run only | release zip SHA-256 `28ee0af7...` | ALU results; a pass/fail convention ("young emulators") | everything else |
-| N64-Cache-Emulation-Tests (Mr-Wiseguy) | 3 | none stated: run only | `149b01d` | whether caches are modelled | cycle costs |
+| N64-Cache-Emulation-Tests (Mr-Wiseguy) | 3 | none stated: closed box, never fetched here (pin dropped 2026-12-21; to be built and run from emu-tools-gpl) | `149b01d` (upstream, for the record) | whether caches are modelled | cycle costs |
 | bigbass1997/n64-tests | 3 | BSD-2-Clause | `68e4a9f` | SI and timing probes | |
 | cen64 `vr4300/` | 5 | BSD-3-Clause | `e0641c8` | a stage-by-stage comparator | nothing on its own |
 | ares `ares/n64/cpu/` | 5 | ISC | `6e67c8b` | a comparator (interpreter + recompiler) | nothing on its own |

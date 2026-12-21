@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Python and package builds
 __pycache__/
 *.py[cod]
