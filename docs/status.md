@@ -1,6 +1,52 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Status
 
+The first section is the current state, checked on 2026-12-22 at `7ce1338`. After it comes
+the record of every rung as it was measured, kept as written.
+
+## Current state (2026-12-22, `7ce1338`)
+
+The code is that of `0a07110` (2026-12-13): `git diff 0a07110 7ce1338 -- src tests validation
+data` is empty; since then only documents, a file mode in `scripts/fetch_references.py`, one
+pin dropped from `scripts/pinned_repos.json` and `.gitignore` changed.
+
+Words used below: a **rung** is one numbered stage of the work with its own checks (0 decode,
+1 integer instructions, 2 CP0, 3 the FPU, 4 the caches, 5 time, 6 the CP0 hazards); a
+**lockstep** run steps this core and MAME side by side and compares registers after every
+instruction; a **replay** does the same against MAME's recorded output; **classified** means
+a difference whose cause is written down; **seeded faults** are one-line faults put into the
+code on purpose to show the checks can fail; "through the board" means run in n64-python,
+the whole console, with this core as its CPU.
+
+| Check | Command | Latest count | Recorded |
+| --- | --- | --- | --- |
+| Unit tests | `.venv/bin/python -m pytest -q` (CPython 3.14.4; PyPy 7.3.23 the same) | **2236 passed, 2 skipped** on each without the MAME recordings; **2238 passed** with them | rerun 2026-12-22 at `7ce1338` (without); with them, `0a07110`, 2026-12-13 |
+| Decode table against the manual's figures | `python3 scripts/gen_decode.py --check` | up to date | rerun 2026-12-22 at `7ce1338` |
+| Seeded faults, all rungs | `python3 scripts/seeded_faults.py --python .venv/bin/python` | **96 / 96** caught; three were missed when first run (one at rung 2, two at rung 5) and their tests strengthened | `0a07110`, 2026-12-13 |
+| Lockstep replays against MAME 0.285 (krom's CPUTest) | `python3 validation/run_cputest.py [--folder F] -- --resync` | CPU **45 / 45**, CP0 **2 / 2**, Exceptions **17 / 17**, CP1 **46 / 46** to their final loops, every difference classified | `abf2434` and the tree with decision 61 (`5baa663`), 2026-12-08; no run is recorded here after decision 62 (`0a07110`) |
+| Disassembly against MAME 0.285 | `scripts/compare_disasm.py` (below) | **35,623,888 / 35,623,888** lines; probe 3,722 / 4,176 words, the other 454 in 9 known classes | 2026-12-04 (rung 0) |
+| Through the board: Dillon's n64-tests; krom's pictures | n64-python `validation/run_dillon.py`, `run_krom.py` | **26 / 26**; CPU **44 / 45**, CP0 **2 / 2**, Exceptions **17 / 17**, CP1 **45 / 46** (the two TIMINGNTSC programs classified) | with this core at `0a07110`: n64-python `c77a551`, 2026-12-13 (Dillon's again 2026-12-22) |
+| Through the board: nemu64-test | n64-python `validation/run_nemu64.py`, `--build timing`, the `cycle` build | base **1032 / 1040** (left: FCR0, decision 30; `endian_re`, decision 37); timing **26 / 26**; cycle **0 / 12**, classified for rung 6 | base 2026-12-18 and timing 2026-12-13 (n64-python's status.md); cycle 2026-12-08 |
+| Through the board: libdragon's `test_ticks` | n64-python `run_libdragon.py --case testrom` | first part passes; the second fails as decision 62 predicts | 2026-12-13 |
+
+**Not rerun on 2026-12-22.** Everything but the unit tests and the decode check: the seeded
+faults take about 70 minutes and the replays need MAME's recordings, on a shared machine.
+The gap to know about is the lockstep replays, last recorded before decision 62 changed
+what a write to Count does.
+
+**Upstream and downstream.** This is the top of its line. n64-python pins `0a07110`
+(`pyproject.toml`); vr4300-rust and vr4300-rust-fast follow `0a07110`
+(`scripts/fetch_vr4300python.sh` in each). Nothing is waiting to travel: no behaviour has
+changed since that commit.
+
+**Branches.** `main` is the line; `sysad-lanes` and `public-2026-12-21` are merged into it.
+
+**Owed.** Rung 6 (the CP0 hazards) and the stage-level corners ("Next", at the end);
+N64-Cache-Emulation-Tests and bigbass1997's n64-tests, pinned or recorded but not run; a
+continuous-integration workflow.
+
+## The record, rung by rung
+
 Every rung, its command, its count, and the date measured. The commit is the one that
 records this file's numbers (`git log -1 -- docs/status.md`); counts were measured on the
 tree of that commit. Runs used `nice taskset -c 0-19,21-31` on a shared machine (load
