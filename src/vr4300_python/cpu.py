@@ -257,8 +257,8 @@ class VR4300(
             self._enter_exception(pc, target >= 0)
             return
         start = self.time
-        # the address of the instruction after this one in execution order (the link
-        # forms' base: _branch.py; TEST ROM, decision 39)
+        # the address of the instruction after this one in execution order (what a link, a
+        # branch and a fall-through count from: _branch.py; TEST ROM, decisions 39 and 63)
         self.next_pc = target if target >= 0 else (pc + 4) & M64
         self.delay_target = -1
         self.nullify = 0
@@ -328,7 +328,9 @@ class VR4300(
             if self.return_target >= 0:
                 self.pc = self.return_target  # ERET: at once, no delay slot (UM p.434)
             elif self.nullify:
-                self.pc = (pc + 8) & M64  # a likely branch not taken skips its delay slot
+                # a likely branch not taken skips its delay slot: the instruction after it
+                # in execution order (pc + 4, or an enclosing jump's target: decision 63)
+                self.pc = (self.next_pc + 4) & M64
                 self.time += 2  # ... and still spends its PCycle (pipeline.py)
             elif target >= 0:
                 self.pc = target

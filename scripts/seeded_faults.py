@@ -88,8 +88,8 @@ FAULTS = [
     ),
     (
         "cpu.py",
-        "self.pc = (pc + 8) & M64  # a likely",
-        "self.pc = (pc + 4) & M64  # a likely",
+        "                self.pc = (self.next_pc + 4) & M64\n",
+        "                self.pc = self.next_pc\n",
         "a likely branch not taken runs its delay slot",
     ),
     (
@@ -119,8 +119,8 @@ FAULTS = [
     ("_system.py", "        self.ll_bit = 0", "        pass", "ERET keeping the LLbit"),
     (
         "_branch.py",
-        "return (pc + 4 + (sext16(op) << 2)) & M64",
-        "return (pc + (sext16(op) << 2)) & M64",
+        "return (next_pc + (sext16(op) << 2)) & M64",
+        "return (next_pc - 4 + (sext16(op) << 2)) & M64",
         "branch target from the branch, not its slot",
     ),
     # rung 2 (era3-26): the six the brief names, then more (from index RUNG2)
@@ -262,11 +262,11 @@ FAULTS = [
     (
         "_branch.py",
         "        if gpr[(op >> 21) & 31] != gpr[(op >> 16) & 31]:\n"
-        "            self.delay_target = branch_target(self.pc, op)\n"
+        "            self.delay_target = branch_target(self.next_pc, op)\n"
         "        else:  # not taken: the next instruction is still the delay slot (BD, EPC)\n"
-        "            self.delay_target = (self.pc + 8) & M64\n",
+        "            self.delay_target = (self.next_pc + 4) & M64\n",
         "        if gpr[(op >> 21) & 31] != gpr[(op >> 16) & 31]:\n"
-        "            self.delay_target = branch_target(self.pc, op)\n",
+        "            self.delay_target = branch_target(self.next_pc, op)\n",
         "a not-taken BNE's slot not a delay slot",
     ),
     (
@@ -549,10 +549,61 @@ FAULTS = [
         "        self.time += self._half_pclocks(sclocks)\n        return value\n",
         "an uncached read without the miss's last transfer (decision 61)",
     ),
+    # a branch in a taken jump's delay slot (decision 63): from index SLOTS
+    (
+        "_branch.py",
+        "        if gpr[(op >> 21) & 31] == gpr[(op >> 16) & 31]:\n"
+        "            self.delay_target = branch_target(self.next_pc, op)\n"
+        "        else:  # not taken: the next instruction is still the delay slot (BD, EPC)\n"
+        "            self.delay_target = (self.next_pc + 4) & M64\n",
+        "        if gpr[(op >> 21) & 31] == gpr[(op >> 16) & 31]:\n"
+        "            self.delay_target = branch_target(self.next_pc, op)\n"
+        "        else:  # not taken: the next instruction is still the delay slot (BD, EPC)\n"
+        "            self.delay_target = (self.pc + 8) & M64\n",
+        "a BEQ not taken in a jump's slot ending the jump after one instruction",
+    ),
+    (
+        "_branch.py",
+        "        if not self.gpr[(op >> 21) & 31] >> 63:\n"
+        "            self.delay_target = branch_target(self.next_pc, op)\n"
+        "        else:  #",
+        "        if not self.gpr[(op >> 21) & 31] >> 63:\n"
+        "            self.delay_target = branch_target(self.pc + 4, op)\n"
+        "        else:  #",
+        "a taken BGEZ in a jump's slot counting from its own address",
+    ),
+    (
+        "cpu.py",
+        "                self.pc = (self.next_pc + 4) & M64\n",
+        "                self.pc = (pc + 8) & M64\n",
+        "a likely branch not taken in a jump's slot dropping the jump",
+    ),
+    (
+        "_fpu.py",
+        "        if self.fcr31 & FCR31_C:\n"
+        "            self.delay_target = branch_target(self.next_pc, op)\n"
+        "        else:  # not taken: the next instruction is still the delay slot (BD, EPC)\n"
+        "            self.delay_target = (self.next_pc + 4) & M64\n",
+        "        if self.fcr31 & FCR31_C:\n"
+        "            self.delay_target = branch_target(self.next_pc, op)\n"
+        "        else:  # not taken: the next instruction is still the delay slot (BD, EPC)\n"
+        "            self.delay_target = (self.pc + 8) & M64\n",
+        "a BC1T not taken in a jump's slot ending the jump",
+    ),
+    (
+        "_branch.py",
+        '        """J target (UM p.435)."""\n'
+        "        self.delay_target = (self.next_pc & 0xFFFFFFFFF0000000)",
+        '        """J target (UM p.435)."""\n'
+        "        self.delay_target = ((self.pc + 4) & 0xFFFFFFFFF0000000)",
+        "a J in a jump's slot taking its region from its own address",
+    ),
 ]
 
 #: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault, the first
-#: era3-28 fault (nemu64-test's rules), the first rung-4 fault, the first rung-5 fault.
+#: era3-28 fault (nemu64-test's rules), the first rung-4 fault, the first rung-5 fault,
+#: the first of decision 63's.
+SLOTS = 96
 RUNG1 = 16
 RUNG2 = 24
 RUNG3 = 38
@@ -635,6 +686,7 @@ def main() -> int:
     parser.add_argument("--nemu64-only", action="store_true", help="only era3-28's faults")
     parser.add_argument("--rung4-only", action="store_true", help="only rung 4's faults")
     parser.add_argument("--rung5-only", action="store_true", help="only rung 5's faults")
+    parser.add_argument("--slots-only", action="store_true", help="only decision 63's faults")
     args = parser.parse_args()
     if args.list:
         for name, _old, _new, why in FAULTS:
@@ -651,7 +703,9 @@ def main() -> int:
     if args.rung4_only:
         faults = FAULTS[RUNG4:RUNG5]
     if args.rung5_only:
-        faults = FAULTS[RUNG5:]
+        faults = FAULTS[RUNG5:SLOTS]
+    if args.slots_only:
+        faults = FAULTS[SLOTS:]
     if args.lockstep:
         clean = {**os.environ, "VR4300_SRC": str(ROOT / "src")}
         failing = [stem for stem in args.lockstep if _replay(stem, args.python, clean)]

@@ -4,6 +4,27 @@
 The first section is the current state, checked on 2026-12-22 at `7ce1338`. After it comes
 the record of every rung as it was measured, kept as written.
 
+## The sitting of 2026-12-23: a branch in a jump's delay slot
+
+An independent review found that a conditional branch **not taken** in a taken jump's delay
+slot ended the jump after one instruction (J to T with such a BEQ in its slot ran T, then the
+instruction after the BEQ's own slot), and that a likely branch there lost the jump. The
+cause: decision 34 made a not-taken branch lead to its own address + 8, right only outside a
+delay slot. Every branch and jump now counts from `next_pc`, the instruction that follows it
+in execution order (decision 63; decision 34's BD and EPC hold). The table's counts below are
+older except these:
+
+| Check | Command | Count, 2026-12-23 |
+| --- | --- | --- |
+| Unit tests | `.venv/bin/python -m pytest -q`, the same on PyPy | **2470 passed, 2 skipped** on each (234 new; 221 of the changed file's 286 fail on the code before) |
+| Seeded faults, all | `python3 scripts/seeded_faults.py --python .venv/bin/python` | **101 / 101** caught (5 new, `--slots-only`; 3 re-aimed at the new lines) |
+| nemu64-test `cycle` build, through the board | n64-python `run_nemu64.py --build cycle` | **4 / 12**, was 0 / 12: the four "Within delay slot" tests pass; left: self-modifying code in a fetched block (6), an FPU exception fired by CTC1 (2), both rung 6 |
+| Decode table | `gen_decode.py --check` | up to date |
+
+The other rungs through the board: n64-python's status.md, the same date. Not rerun: the
+lockstep replays against MAME. The snapshot format is unchanged. **This is behaviour**:
+vr4300-rust and vr4300-rust-fast have it to carry, and n64-python to pin.
+
 ## Current state (2026-12-22, `7ce1338`)
 
 The code is that of `0a07110` (2026-12-13): `git diff 0a07110 7ce1338 -- src tests validation
@@ -369,7 +390,6 @@ provisional choices. Not built: ITM, DCB's store-then-load stall, CP0I, the CP0 
 
 ## Next
 
-Rung 6 (CP0 hazards, the `cop0hazard` build), with the `cycle` build's corners: a branch
-in a delay slot (its offset added to the jump's target: nemu64-test `BEQWithinDelay`),
-self-modifying code inside a fetched block, a CTC1-raised exception's staging. LWR/LDR's
+Rung 6 (CP0 hazards, the `cop0hazard` build), with the `cycle` build's corners (a branch in
+a delay slot is done: decision 63, 2026-12-23): self-modifying code inside a fetched block, a CTC1-raised exception's staging. LWR/LDR's
 BadVAddr on a TLB miss (decision 41) and CFC2/CTC2's latch (decision 36) stay HYPOTHESIS.

@@ -72,7 +72,9 @@ a restricted form" can start here (handoff-brief, Open decision 5).
 - **Branches**: one delay slot for every jump and branch (UM 4.2); the "likely" forms
   (BEQL, BNEL, BLEZL, BGTZL, BLTZL, BGEZL, BLTZALL, BGEZALL, BC1FL, BC1TL) **nullify** the
   delay slot when not taken. The link forms write r31 even when not taken (BLTZAL...).
-  An exception in a delay slot sets Cause.BD and EPC to the branch.
+  An exception in a delay slot sets Cause.BD and EPC to the branch. A branch in another's
+  delay slot is undefined in the manual (UM 16.3); here it counts from the instruction that
+  follows it in execution order, the outer jump's target (decision 63).
 - **Traps** TGE...TNE and the immediate forms; SYSCALL; BREAK (code field ignored by the
   CPU).
 - **SYNC** "is executed as a NOP on the VR4300" (UM p.524).

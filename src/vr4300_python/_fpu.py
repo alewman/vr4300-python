@@ -74,9 +74,10 @@ def address(base, op):
     return (base + sext16(op)) & M64
 
 
-def branch_target(pc, op):
-    """BC1F/BC1T's target: the delay slot's address plus the offset x 4 (UM p.561)."""
-    return (pc + 4 + (sext16(op) << 2)) & M64
+def branch_target(next_pc, op):
+    """BC1F/BC1T's target: the delay slot's address plus the offset x 4 (UM p.561), the
+    slot being the instruction that follows in execution order (_branch.py, decision 63)."""
+    return (next_pc + (sext16(op) << 2)) & M64
 
 
 class Fpu:
@@ -203,28 +204,28 @@ class Fpu:
     def _op_bc1f(self, op):
         """BC1F offset (UM p.561): branch when FCR31.C is 0."""
         if not self.fcr31 & FCR31_C:
-            self.delay_target = branch_target(self.pc, op)
+            self.delay_target = branch_target(self.next_pc, op)
         else:  # not taken: the next instruction is still the delay slot (BD, EPC)
-            self.delay_target = (self.pc + 8) & M64
+            self.delay_target = (self.next_pc + 4) & M64
 
     def _op_bc1t(self, op):
         """BC1T offset (UM p.563): branch when FCR31.C is 1."""
         if self.fcr31 & FCR31_C:
-            self.delay_target = branch_target(self.pc, op)
+            self.delay_target = branch_target(self.next_pc, op)
         else:  # not taken: the next instruction is still the delay slot (BD, EPC)
-            self.delay_target = (self.pc + 8) & M64
+            self.delay_target = (self.next_pc + 4) & M64
 
     def _op_bc1fl(self, op):
         """BC1FL offset (UM p.562): as BC1F; the delay slot is nullified when not taken."""
         if not self.fcr31 & FCR31_C:
-            self.delay_target = branch_target(self.pc, op)
+            self.delay_target = branch_target(self.next_pc, op)
         else:
             self.nullify = 1
 
     def _op_bc1tl(self, op):
         """BC1TL offset (UM p.564): as BC1T; the delay slot is nullified when not taken."""
         if self.fcr31 & FCR31_C:
-            self.delay_target = branch_target(self.pc, op)
+            self.delay_target = branch_target(self.next_pc, op)
         else:
             self.nullify = 1
 

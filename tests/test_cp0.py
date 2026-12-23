@@ -8,6 +8,7 @@ krom's CPUTest/Exceptions pictures (Unlicense, tier 3)."""
 
 from __future__ import annotations
 
+import pytest
 from conftest import make
 from vr4300_python import VR4300
 from vr4300_python.bus import RamSysAD
@@ -610,3 +611,113 @@ def test_a_link_in_a_jumps_delay_slot_links_to_the_jumps_target_plus_4():
     core, _ = core_at([jal, NOP])  # outside a slot: PC + 8
     core.step()
     assert core.gpr[31] == ENTRY + 8
+
+
+# -- a branch in a taken jump's delay slot (decision 63) -----------------------------------
+
+#: The outer jump's target.
+OUTER = ENTRY + 0x100
+#: name: (word with offset 8, r1 when taken, r1 when not taken, likely). BC1's condition is
+#: FCR31.C, set from the same value; BC0 is never taken (decision 20).
+SLOT_BRANCHES = {
+    "BEQ": (4 << 26 | 1 << 21, 0, 1, False),
+    "BNE": (5 << 26 | 1 << 21, 1, 0, False),
+    "BLEZ": (6 << 26 | 1 << 21, 0, 1, False),
+    "BGTZ": (7 << 26 | 1 << 21, 1, 0, False),
+    "BLTZ": (1 << 26 | 1 << 21, M64, 0, False),
+    "BGEZ": (1 << 26 | 1 << 21 | 1 << 16, 0, M64, False),
+    "BLTZAL": (1 << 26 | 1 << 21 | 0x10 << 16, M64, 0, False),
+    "BGEZAL": (1 << 26 | 1 << 21 | 0x11 << 16, 0, M64, False),
+    "BC1F": (0x45000000, 0, 1, False),
+    "BC1T": (0x45010000, 1, 0, False),
+    "BC0F": (0x41000000, None, 0, False),
+    "BC0T": (0x41010000, None, 0, False),
+    "BEQL": (0x14 << 26 | 1 << 21, 0, 1, True),
+    "BNEL": (0x15 << 26 | 1 << 21, 1, 0, True),
+    "BLEZL": (0x16 << 26 | 1 << 21, 0, 1, True),
+    "BGTZL": (0x17 << 26 | 1 << 21, 1, 0, True),
+    "BLTZL": (1 << 26 | 1 << 21 | 2 << 16, M64, 0, True),
+    "BGEZL": (1 << 26 | 1 << 21 | 3 << 16, 0, M64, True),
+    "BLTZALL": (1 << 26 | 1 << 21 | 0x12 << 16, M64, 0, True),
+    "BGEZALL": (1 << 26 | 1 << 21 | 0x13 << 16, 0, M64, True),
+    "BC1FL": (0x45020000, 0, 1, True),
+    "BC1TL": (0x45030000, 1, 0, True),
+    "BC0FL": (0x41020000, None, 0, True),
+    "BC0TL": (0x41030000, None, 0, True),
+}
+OUTER_JUMPS = {
+    "J": (2 << 26) | ((OUTER >> 2) & 0x03FFFFFF),
+    "JAL": (3 << 26) | ((OUTER >> 2) & 0x03FFFFFF),
+    "JR": 2 << 21 | 8,
+    "JALR": 2 << 21 | 3 << 11 | 9,
+    "BEQ": beq(0, 0, (OUTER - ENTRY - 4) >> 2),
+}
+
+
+def slot_core(outer, branch, r1):
+    core, bus = core_at([OUTER_JUMPS[outer], SLOT_BRANCHES[branch][0] | 8], r1=r1, r2=OUTER)
+    core.fcr31 = (r1 & 1) << 23
+    return core, bus
+
+
+def pcs(core, n):
+    out = []
+    for _ in range(n):
+        core.step()
+        out.append(core.pc)
+    return out
+
+
+@pytest.mark.parametrize("outer", OUTER_JUMPS)
+@pytest.mark.parametrize("branch", SLOT_BRANCHES)
+def test_a_branch_not_taken_in_a_jumps_slot_leaves_the_jump(branch, outer):
+    """The jump goes on: its target, then the instruction after it (HYPOTHESIS, the pipeline;
+    UM 16.3 leaves it undefined; nemu64-test's "BEQ: Within delay slot of J, but not taken"
+    agrees). A likely branch nullifies the instruction it would have made its slot: the one
+    at the jump's target."""
+    _word, _taken, r1, likely = SLOT_BRANCHES[branch]
+    core, _ = slot_core(outer, branch, r1)
+    if likely:
+        assert pcs(core, 3) == [ENTRY + 4, OUTER + 4, OUTER + 8]
+    else:
+        assert pcs(core, 4) == [ENTRY + 4, OUTER, OUTER + 4, OUTER + 8]
+
+
+@pytest.mark.parametrize("outer", OUTER_JUMPS)
+@pytest.mark.parametrize("branch", [b for b, row in SLOT_BRANCHES.items() if row[1] is not None])
+def test_a_branch_taken_in_a_jumps_slot_adds_its_offset_to_the_jumps_target(branch, outer):
+    """nemu64-test's cycle build, "BEQ: Within delay slot of J" and "... of JR", "BGEZAL:
+    Within delay slot of J" and "... of BEQ": the offset (8 words) counts from the outer
+    target, whose instruction runs as the slot (TEST ROM; the other forms by analogy)."""
+    core, _ = slot_core(outer, branch, SLOT_BRANCHES[branch][1])
+    assert pcs(core, 4) == [ENTRY + 4, OUTER, OUTER + 0x20, OUTER + 0x24]
+    if "AL" in branch:
+        assert core.gpr[31] == OUTER + 4  # decision 39
+
+
+@pytest.mark.parametrize("branch", [b for b, row in SLOT_BRANCHES.items() if not row[3]])
+def test_a_not_taken_branchs_own_slot_keeps_bd_and_epc(branch):
+    """Decision 34, every form that has a slot when not taken: an exception there sets BD
+    and EPC points at the branch, outside a jump's slot as before."""
+    word, _taken, r1, _likely = SLOT_BRANCHES[branch]
+    core, _ = core_at([word | 8, SYSCALL], r1=r1)
+    core.fcr31 = (r1 & 1) << 23
+    steps(core, 2)
+    assert core.cp0[EPC] == ENTRY and core.cp0[CAUSE] >> 31 == 1 and excode(core) == 8
+
+
+def test_an_exception_in_a_branch_in_a_jumps_slot_points_at_the_jump():
+    """The branch in the slot is itself in a delay slot: an interrupt before it, or a
+    coprocessor branch without its coprocessor, gives EPC = the jump, BD set (UM 6.3.6)."""
+    core, _ = core_at([OUTER_JUMPS["J"], 0x45010008], status=0x04000000)  # CU1 clear
+    steps(core, 2)
+    assert excode(core) == 11 and core.cp0[EPC] == ENTRY and core.cp0[CAUSE] >> 31 == 1
+
+
+def test_a_jump_in_a_jumps_slot_takes_the_region_of_the_first_jumps_target():
+    """J in the slot of a JR that leaves the 256 MiB region: bits 63-28 from the JR's
+    target, the instruction the J is followed by (HYPOTHESIS, decision 63)."""
+    j = (2 << 26) | (0x2000 >> 2)
+    jr = 2 << 21 | 8
+    core, _ = core_at([jr, j], r2=0xFFFFFFFFA0001100)
+    assert pcs(core, 3) == [ENTRY + 4, 0xFFFFFFFFA0001100, 0xFFFFFFFFA0002000]

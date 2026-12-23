@@ -67,11 +67,11 @@ class System:
 
     def _op_bc0f(self, op):
         """BC0F offset (UM p.377): never taken (block comment); the slot is a delay slot."""
-        self.delay_target = (self.pc + 8) & M64
+        self.delay_target = (self.next_pc + 4) & M64
 
     def _op_bc0t(self, op):
         """BC0T offset (UM p.381): never taken (block comment); the slot is a delay slot."""
-        self.delay_target = (self.pc + 8) & M64
+        self.delay_target = (self.next_pc + 4) & M64
 
     def _op_bc0fl(self, op):
         """BC0FL offset (UM p.379): never taken, so the delay slot is nullified."""

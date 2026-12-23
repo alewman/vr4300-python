@@ -28,8 +28,8 @@ buffer. Time, as stall rules: multiply and divide, the load interlock, the FPU's
 exception entry, cache misses. A disassembler and state snapshots come with it.
 
 **Not here.** Anything finer than an instruction with its stalls: the pipeline's five
-stages are not stepped, so a branch inside a delay slot, code that modifies itself inside a
-fetched block and the CP0 hazards (the next piece of work, not started) are not modelled.
+stages are not stepped, so code that modifies itself inside a fetched block and the CP0
+hazards (the next piece of work, not started) are not modelled.
 Reverse-endian user mode is not modelled, and coprocessor 2 is only the latch a program can
 see. There is no debugger. Version 0.1.0.dev0, not on PyPI, no continuous integration yet,
 and the API may change.
