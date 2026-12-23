@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Handoff: build `vr4300-python`, the Nintendo 64's CPU core
 
+> **History.** This is the Phase 0 brief of 2026-11-25, written before any code, kept as it
+> was written. The current state is in [status.md](status.md), [decisions.md](decisions.md)
+> and the [README](../README.md); where they differ, they are right.
+
 ## Context you are inheriting
 
 The family's shape (charter): CPUs always get their own core; boards compose pinned cores;

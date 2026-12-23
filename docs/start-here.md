@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Start here: the VR4300 as the Nintendo 64 uses it
 
-Phase 0, 2026-11-25. Page numbers ("UM p.N") are the printed page numbers of NEC's
+Written in Phase 0, 2026-11-25, before the build; what is built since is in
+[status.md](status.md). Page numbers ("UM p.N") are the printed page numbers of NEC's
 *VR4300, VR4305, VR4310 64-Bit Microprocessor User's Manual*, U10504EJ7V0UMJ1 (7th
 edition, 2000; `reference/docs/vr4300-users-manual.pdf`, tier 2). "R4400 UM" is MIPS's
 *R4000/R4400 Microprocessor User's Manual*, 2nd edition (Heinrich, 1994; tier 2), the
