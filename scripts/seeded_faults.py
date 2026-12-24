@@ -598,6 +598,14 @@ FAULTS = [
         "        self.delay_target = ((self.pc + 4) & 0xFFFFFFFFF0000000)",
         "a J in a jump's slot taking its region from its own address",
     ),
+    (
+        "_branch.py",
+        "        self.gpr[31] = (self.next_pc + 4) & M64\n"
+        "        self.delay_target = (self.next_pc & 0xFFFFFFFFF0000000)",
+        "        self.gpr[31] = (self.next_pc + 4) & M64\n"
+        "        self.delay_target = ((self.pc + 4) & 0xFFFFFFFFF0000000)",
+        "a JAL in a jump's slot taking its region from its own address",
+    ),
 ]
 
 #: The first rung-1 fault, the first rung-2 fault, the first rung-3 fault, the first

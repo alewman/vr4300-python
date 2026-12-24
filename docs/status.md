@@ -16,13 +16,16 @@ older except these:
 
 | Check | Command | Count, 2026-12-23 |
 | --- | --- | --- |
-| Unit tests | `.venv/bin/python -m pytest -q`, the same on PyPy | **2470 passed, 2 skipped** on each (234 new; 221 of the changed file's 286 fail on the code before) |
-| Seeded faults, all | `python3 scripts/seeded_faults.py --python .venv/bin/python` | **101 / 101** caught (5 new, `--slots-only`; 3 re-aimed at the new lines) |
+| Unit tests | `.venv/bin/python -m pytest -q`, the same on PyPy | **2487 passed, 2 skipped** on each (251 new; 221 of the changed file's 286 failed on the code before, counted before the review's 17 were added) |
+| Seeded faults, all | `python3 scripts/seeded_faults.py --python .venv/bin/python` | **101 / 101** caught (5 new, `--slots-only`; 3 re-aimed at the new lines); after the review a sixth, JAL's region: `--slots-only` **6 / 6**, the other 96 not rerun (`src/` changed in a comment only) |
 | nemu64-test `cycle` build, through the board | n64-python `run_nemu64.py --build cycle` | **4 / 12**, was 0 / 12: the four "Within delay slot" tests pass; left: self-modifying code in a fetched block (6), an FPU exception fired by CTC1 (2), both rung 6 |
 | Decode table | `gen_decode.py --check` | up to date |
 
 The other rungs through the board: n64-python's status.md, the same date. Not rerun: the
-lockstep replays against MAME. The snapshot format is unchanged. **This is behaviour**:
+lockstep replays against MAME. The snapshot format is unchanged. A review the same day found that
+no test tells a **jump** in the slot taken from one ignored, and that nemu64-test's source reads
+it as ignored: decision 63 now says so, why this core takes it, and that it is HYPOTHESIS.
+**This is behaviour**:
 vr4300-rust and vr4300-rust-fast have it to carry, and n64-python to pin.
 
 ## Current state (2026-12-22, `7ce1338`)

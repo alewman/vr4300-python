@@ -688,7 +688,8 @@ def test_a_branch_not_taken_in_a_jumps_slot_leaves_the_jump(branch, outer):
 def test_a_branch_taken_in_a_jumps_slot_adds_its_offset_to_the_jumps_target(branch, outer):
     """nemu64-test's cycle build, "BEQ: Within delay slot of J" and "... of JR", "BGEZAL:
     Within delay slot of J" and "... of BEQ": the offset (8 words) counts from the outer
-    target, whose instruction runs as the slot (TEST ROM; the other forms by analogy)."""
+    target, whose instruction runs as the slot (TEST ROM for those; the other conditional
+    forms by analogy: HYPOTHESIS)."""
     core, _ = slot_core(outer, branch, SLOT_BRANCHES[branch][1])
     assert pcs(core, 4) == [ENTRY + 4, OUTER, OUTER + 0x20, OUTER + 0x24]
     if "AL" in branch:
@@ -714,10 +715,26 @@ def test_an_exception_in_a_branch_in_a_jumps_slot_points_at_the_jump():
     assert excode(core) == 11 and core.cp0[EPC] == ENTRY and core.cp0[CAUSE] >> 31 == 1
 
 
-def test_a_jump_in_a_jumps_slot_takes_the_region_of_the_first_jumps_target():
-    """J in the slot of a JR that leaves the 256 MiB region: bits 63-28 from the JR's
+@pytest.mark.parametrize("jump", ["J", "JAL", "JR", "JALR"])
+@pytest.mark.parametrize("outer", ["J", "JAL", "JR", "JALR"])
+def test_a_jump_in_a_jumps_slot_is_taken_after_one_instruction(outer, jump):
+    """HYPOTHESIS (decision 63): the instruction at the first target runs as the second
+    jump's slot. nemu64-test's source reads its own cases as "ignored"; their layouts give
+    the same result either way, so no test tells the two apart."""
+    second = OUTER + 0x40
+    word = {"J": 2 << 26 | (second >> 2 & 0x03FFFFFF), "JAL": 3 << 26 | (second >> 2 & 0x03FFFFFF),
+            "JR": 4 << 21 | 8, "JALR": 4 << 21 | 5 << 11 | 9}[jump]  # fmt: skip
+    core, _ = core_at([OUTER_JUMPS[outer], word], r2=OUTER, r4=second)
+    assert pcs(core, 4) == [ENTRY + 4, OUTER, second, second + 4]
+    if jump in ("JAL", "JALR"):  # TEST ROM for JAL in a J's slot: the link is written
+        assert core.gpr[31 if jump == "JAL" else 5] == OUTER + 4
+
+
+@pytest.mark.parametrize("op", [2, 3])
+def test_a_jump_in_a_jumps_slot_takes_the_region_of_the_first_jumps_target(op):
+    """J or JAL in the slot of a JR that leaves the 256 MiB region: bits 63-28 from the JR's
     target, the instruction the J is followed by (HYPOTHESIS, decision 63)."""
-    j = (2 << 26) | (0x2000 >> 2)
+    j = (op << 26) | (0x2000 >> 2)
     jr = 2 << 21 | 8
     core, _ = core_at([jr, j], r2=0xFFFFFFFFA0001100)
     assert pcs(core, 3) == [ENTRY + 4, 0xFFFFFFFFA0001100, 0xFFFFFFFFA0002000]

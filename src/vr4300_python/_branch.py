@@ -43,6 +43,11 @@ execution order, which is then the outer jump's target.
   path to the same place).
 - Likely, not taken: the instruction at the outer target is the one nullified; the next is
   the outer target + 4 (HYPOTHESIS, the same reasoning).
+- A jump (J, JAL, JR, JALR) in the slot is taken in the same way (HYPOTHESIS; no test
+  tells it from a jump that is ignored). nemu64-test's source reads its own "J: Within
+  delay slot of another J" as "It is ignored", but its targets follow one another, so both
+  readings run the same instructions; "JAL: Within delay slot of J" shows the JAL in the
+  slot does execute, its link counted from the outer target (decision 63 for the choice).
 - J and JAL take bits 63-28 from ``next_pc`` too (HYPOTHESIS: it differs from the address
   after the jump only when the outer jump leaves the 256 MiB region).
 - An exception in the instruction at the outer target, now this branch's slot, sets BD and
