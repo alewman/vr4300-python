@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Status
 
-The first section is the current state, checked on 2026-12-22 at `7ce1338`. After it comes
-the record of every rung as it was measured, kept as written.
+The first section is the latest change, of 2026-12-23, with the counts it renewed. The second
+is the whole state as checked on 2026-12-22 at `7ce1338`, before that change. After them
+comes the record of every rung as it was measured, kept as written.
 
 ## The sitting of 2026-12-23: a branch in a jump's delay slot
 
@@ -26,9 +27,11 @@ lockstep replays against MAME. The snapshot format is unchanged. A review the sa
 no test tells a **jump** in the slot taken from one ignored, and that nemu64-test's source reads
 it as ignored: decision 63 now says so, why this core takes it, and that it is HYPOTHESIS.
 **This is behaviour**:
-vr4300-rust and vr4300-rust-fast have it to carry, and n64-python to pin.
+vr4300-rust and vr4300-rust-fast, at `0a07110`, have it to carry; n64-python pins it
+(`d3ded5c`) since the same day. The unit tests and the decode check were run once more at
+`2c61ae2`, with the counts above.
 
-## Current state (2026-12-22, `7ce1338`)
+## The state on 2026-12-22 (`7ce1338`), before that change
 
 The code is that of `0a07110` (2026-12-13): `git diff 0a07110 7ce1338 -- src tests validation
 data` is empty; since then only documents, a file mode in `scripts/fetch_references.py`, one
@@ -58,10 +61,10 @@ faults take about 70 minutes and the replays need MAME's recordings, on a shared
 The gap to know about is the lockstep replays, last recorded before decision 62 changed
 what a write to Count does.
 
-**Upstream and downstream.** This is the top of its line. n64-python pins `0a07110`
-(`pyproject.toml`); vr4300-rust and vr4300-rust-fast follow `0a07110`
-(`scripts/fetch_vr4300python.sh` in each). Nothing is waiting to travel: no behaviour has
-changed since that commit.
+**Upstream and downstream.** This is the top of its line. On 2026-12-22 n64-python
+(`pyproject.toml`), vr4300-rust and vr4300-rust-fast (`scripts/fetch_vr4300python.sh` in
+each) all followed `0a07110`, and nothing was waiting to travel; the section above has what
+changed on 2026-12-23.
 
 **Branches.** `main` is the line; `sysad-lanes` and `public-2026-12-21` are merged into it.
 

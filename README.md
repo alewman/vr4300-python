@@ -84,19 +84,20 @@ answers came from. Rows marked "through the board" ran in n64-python, with a rea
 | Test | Its answers came from | Passing shows | It cannot show |
 | --- | --- | --- | --- |
 | Decode: 672 cells of the manual's two opcode figures | NEC's manual | every instruction word decodes to the manual's entry | an error in the manual |
-| 2,238 unit tests | the manuals; values restated from nemu64-test and the n64brew wiki | the code does what those documents say | that the documents are the chip |
+| 2,489 unit tests | the manuals; values restated from nemu64-test and the n64brew wiki | the code does what those documents say | that the documents are the chip |
 | Disassembly against MAME: 35,623,888 of 35,623,888 lines of one program, and 3,722 of 4,176 probe words (the other 454 in 9 explained classes) | another emulator, run as a program | two decoders print the same text | anything about hardware |
 | krom's 110 CPU test programs side by side with MAME, registers compared after every instruction | another emulator | 110 of 110 reach their final loop with every difference classified | that either matches the chip; time |
 | The same programs through the board, judged by their expected screens; Dillon's n64-tests 26 of 26 | the test authors | 108 of 110 show the expected verdicts; the two timing programs do not | whether the screens are console captures |
-| nemu64-test through the board: 1,032 of 1,040 base tests, 26 of 26 timing tests, 0 of 12 stage-level tests | its author, who runs it on consoles | registers, TLB, exceptions, FPU, caches and 1,604 timing values as expected; the failures are the gaps named above | DMA and bus times, which are the board's |
-| 96 faults put in on purpose | - | all 96 are caught by the unit tests; three were missed at first and their tests strengthened | - |
+| nemu64-test through the board: 1,032 of 1,040 base tests, 26 of 26 timing tests, 4 of 12 stage-level tests | its author, who runs it on consoles | registers, TLB, exceptions, FPU, caches and 1,604 timing values as expected; the failures are the gaps named above | DMA and bus times, which are the board's |
+| 102 faults put in on purpose | - | all 102 are caught by the unit tests; three were missed at first and their tests strengthened | - |
 
-The unit tests were rerun for this page: 2,236 passed and 2 skipped on CPython 3.14 and on
-PyPy 7.3.23 (`7ce1338`, 2026-12-22; the two need MAME recordings, about 1.5 GB, and pass
-when those are made). Every other count was recorded between 2026-12-04 and 2026-12-22;
-nothing under `src/`, `tests/` or `validation/` has changed since `0a07110` (2026-12-13).
-The comparison with MAME was last recorded on 2026-12-08, one behaviour change (a write to
-the Count register) before that commit. [docs/status.md](docs/status.md) has every row.
+The unit tests were rerun for this page: 2,487 passed and 2 skipped on CPython 3.14 and on
+PyPy 7.3.23 (`2c61ae2`, 2026-12-23; the two need MAME recordings, about 1.5 GB, and were
+last run with them, and passed, on 2026-12-13). Every other count was recorded between
+2026-12-04 and 2026-12-23. The core's behaviour last changed in `d3ded5c` (2026-12-23: a
+branch in a jump's delay slot). The comparison with MAME was last recorded on 2026-12-08,
+before that change and the one before it (`0a07110`, a write to the Count register).
+[docs/status.md](docs/status.md) has every row.
 
 ```console
 .venv/bin/python -m pytest -q             # seconds
@@ -116,8 +117,8 @@ This is one of a family of emulators that keeps three versions of each part. The
 (vr4300-rust) transcribes it line by line and must match it on every bus request; the fast
 one (vr4300-rust-fast) makes that faster without changing a request or its time. A bug found
 in a Rust version, or in the console built on this core, is reported here, fixed here, and
-carried down by merges. n64-python depends on this core at commit `0a07110`, and both Rust
-versions follow the same commit.
+carried down by merges. On 2026-12-23 n64-python depends on this core at commit `d3ded5c`;
+both Rust versions follow `0a07110` and have the change of `d3ded5c` still to take.
 
 ## More to read
 
